@@ -2,6 +2,7 @@
 <html lang="es"><head><meta charset="utf-8"><title>Barbería</title>
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#2f6f62"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'">
 <style>
 :root{--bg:#f7f6f3;--card:#fff;--tx:#222;--mu:#8a8a85;--ac:#2f6f62;--acl:#e3efec;--bd:#e8e6e1;--rd:#c0453a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#222221;--tx:#eee;--mu:#999;--ac:#6fbfae;--acl:#27403a;--bd:#333;--rd:#e5786d}}
@@ -158,7 +159,8 @@ function datos(){const n=db.movs.length;
  <h2>Archivar meses viejos</h2><div class="c"><p class="mu" style="margin-top:0">Descarga los cobros y turnos antiguos y los saca de la app para liberar espacio. Las deudas, el gasto y los cortes de cada cliente se conservan. Los totales de caja de esos meses dejan de verse.</p><button class="b s" onclick="archive()">Archivar</button></div>`}
 const backup=()=>dl("barberia-copia-"+stamp()+".json",JSON.stringify({version:1,fecha:stamp(),db},null,1)).then(ok=>{if(ok){db.cfg.lastBackup=today();save();render()}});
 const q=t=>'"'+String(t||"").replace(/"/g,'""')+'"';
-function csv(){const rows=[["Fecha","Cliente","Concepto","Tipo","Forma de pago","Precio","Descuento","Total","Barbero"]].concat([...db.movs].sort((a,b)=>a.date.localeCompare(b.date)).map(m=>[m.date,cname(m.clientId),m.concept,m.type==="pago"?"Cobro de saldo":"Venta",PL[pm(m)],m.gross||m.amount,(m.gross||m.amount)-m.amount,m.amount,bname(m.barberId)]));
+const csvSafe=v=>{const s=String(v==null?"":v);return /^[=+\-@\t\r]/.test(s)?"'"+s:s};
+function csv(){const rows=[["Fecha","Cliente","Concepto","Tipo","Forma de pago","Precio","Descuento","Total","Barbero"]].concat([...db.movs].sort((a,b)=>a.date.localeCompare(b.date)).map(m=>[m.date,csvSafe(cname(m.clientId)),csvSafe(m.concept),m.type==="pago"?"Cobro de saldo":"Venta",PL[pm(m)],m.gross||m.amount,(m.gross||m.amount)-m.amount,m.amount,csvSafe(bname(m.barberId))]));
  dl("caja-"+stamp()+".csv","\ufeff"+rows.map(r=>r.map(q).join(";")).join("\n"))}
 function archive(){
  form("Archivar meses viejos",[{k:"m",l:"Archivar todo lo anterior a",o:[["24","Hace más de 24 meses"],["12","Hace más de 12 meses"],["6","Hace más de 6 meses"]],v:"12"}],v=>{
