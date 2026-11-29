@@ -32,11 +32,12 @@ nav div{display:flex;width:100%;max-width:480px}nav button{flex:1;background:non
 <nav><div id="nav"></div></nav>
 <script src="clave.js"></script>
 <script>
-let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],cfg:{goal:5,benefit:"Corte gratis",price:0}};
+let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],gastos:[],cfg:{goal:5,benefit:"Corte gratis",price:0}};
 let DB=null,ready=false,status="",last={};
 function save(){try{localStorage.setItem("barberia",JSON.stringify(db));status="✓ Guardado en este teléfono"}catch(e){status="⚠ No se pudo guardar"}const el=$("#st");if(el)el.textContent=status}
 function load(){try{const l=JSON.parse(localStorage.getItem("barberia"));if(l)db=Object.assign(db,l)}catch(e){}
  if(!db.prices)db.prices=[];if(!db.prices.length&&db.cfg.price>0){db.prices.push({id:uid(),name:"Corte",price:db.cfg.price,cut:true});db.cfg.price=0}
+ if(!db.gastos)db.gastos=[];
  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
  status="✓ Guardado en este teléfono";ready=true;render()}
 const $=s=>document.querySelector(s);
@@ -49,7 +50,7 @@ const cname=id=>cl(id)?cl(id).name:"Sin cliente";
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const inc=m=>m.type!=="fiado";
 let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
-const tabs=[["home","💵","Caja"],["ag","📅","Turnos"],["cli","👤","Clientes"],["pts","⭐","Puntos"],["eq","👥","Equipo"],["dat","💾","Datos"]];
+const tabs=[["home","💵","Caja"],["ag","📅","Turnos"],["cli","👤","Clientes"],["pts","⭐","Puntos"],["eq","👥","Equipo"],["gas","💸","Gastos"],["dat","💾","Datos"]];
 
 function sum(from,to){return db.movs.filter(m=>inc(m)&&m.date>=from&&m.date<=to).reduce((a,m)=>a+m.amount,0)}
 function ranges(){const n=new Date(),t=iso(n),dow=(n.getDay()+6)%7,w=new Date(n);w.setDate(n.getDate()-dow);
@@ -333,10 +334,13 @@ function delPrice(id){const p=db.prices.find(x=>x.id===id);if(p&&confirm("¿Elim
 function cfg(){form("Configurar beneficio",[{k:"g",l:"Puntos necesarios por beneficio",t:"number",v:db.cfg.goal},{k:"b",l:"Beneficio",v:db.cfg.benefit}],v=>{const g=parseInt(v.g);if(!g||g<1)return false;db.cfg=Object.assign(db.cfg,{goal:g,benefit:v.b||"Beneficio"})})}
 function redeem(id){if(confirm("¿Canjear "+db.cfg.benefit+" para "+cname(id)+"?")){{const c=cl(id);c.pu=(c.pu!=null?c.pu:(c.redeemed||0)*db.cfg.goal)+db.cfg.goal;c.redeemed=(c.redeemed||0)+1}save();render()}}
 
+function gastos(){return`<h1>Gastos</h1><button class="b" onclick="gastoForm()">+ Nuevo gasto</button><div class="c"><div class="mu">Total de gastos</div><div class="big red">${money(db.gastos.reduce((a,g)=>a+g.amount,0))}</div></div>`+db.gastos.slice().reverse().map(g=>`<div class="c row"><div><b>${esc(g.concept)}</b><div class="mu">${fd(g.date)}${g.cat?" · "+esc(g.cat):""}</div></div><div><b class="red">${money(g.amount)}</b> <button class="b s w" onclick="delGasto('${g.id}')">✕</button></div></div>`).join("")+(!db.gastos.length?'<p class="mu">Sin gastos registrados.</p>':"")}
+function gastoForm(){form("Nuevo gasto",[{k:"c",l:"Concepto"},{k:"a",l:"Monto",t:"number"},{k:"d",l:"Fecha",t:"date",v:today()},{k:"cat",l:"Categoría",o:[["","Sin categoría"],["insumos","Insumos"],["servicios","Servicios"],["sueldos","Sueldos"],["otros","Otros"]]}],v=>{const a=parseFloat(v.a);if(!v.c||!(a>0)){alert("Completá concepto y monto");return false}db.gastos.push({id:uid(),concept:v.c,amount:a,date:v.d||today(),cat:v.cat})})}
+function delGasto(id){if(confirm("¿Eliminar gasto?")){db.gastos=db.gastos.filter(g=>g.id!==id);save();render()}}
 function render(){
  if(!ready){$("#app").innerHTML='<p class="mu" style="text-align:center;margin-top:40vh">Cargando…</p>';return}
  licTick();if(PUB&&isLocked()){$("#nav").innerHTML="";$("#app").innerHTML=lockHtml();return}
- $("#app").innerHTML=banner()+{home,ag:agenda,cli:clients,pts:points,eq:equipo,dat:datos}[tab]()+`<p class="mu" id="st" style="text-align:center;margin-top:18px">${status}</p>`;
+ $("#app").innerHTML=banner()+{home,ag:agenda,cli:clients,pts:points,eq:equipo,gas:gastos,dat:datos}[tab]()+`<p class="mu" id="st" style="text-align:center;margin-top:18px">${status}</p>`;
  $("#nav").innerHTML=tabs.map(t=>`<button class="${t[0]===tab?"on":""}" onclick="tab='${t[0]}';openC=null;openB=null;rep=false;eqRep=false;render();scrollTo(0,0)"><b>${t[1]}</b>${t[2]}</button>`).join("");
 }
 licInit();render();load();if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
