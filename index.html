@@ -32,12 +32,12 @@ nav div{display:flex;width:100%;max-width:480px}nav button{flex:1;background:non
 <nav><div id="nav"></div></nav>
 <script src="clave.js"></script>
 <script>
-let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],gastos:[],cfg:{goal:5,benefit:"Corte gratis",price:0}};
+let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],gastos:[],gmov:[],cfg:{goal:5,benefit:"Corte gratis",price:0}};
 let DB=null,ready=false,status="",last={};
 function save(){try{localStorage.setItem("barberia",JSON.stringify(db));status="✓ Guardado en este teléfono"}catch(e){status="⚠ No se pudo guardar"}const el=$("#st");if(el)el.textContent=status}
 function load(){try{const l=JSON.parse(localStorage.getItem("barberia"));if(l)db=Object.assign(db,l)}catch(e){}
  if(!db.prices)db.prices=[];if(!db.prices.length&&db.cfg.price>0){db.prices.push({id:uid(),name:"Corte",price:db.cfg.price,cut:true});db.cfg.price=0}
- if(!db.gastos)db.gastos=[];
+ if(!db.gastos)db.gastos=[];if(!db.gmov)db.gmov=[];
  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
  status="✓ Guardado en este teléfono";ready=true;render()}
 const $=s=>document.querySelector(s);
@@ -49,7 +49,7 @@ const cl=id=>db.clients.find(c=>c.id===id);
 const cname=id=>cl(id)?cl(id).name:"Sin cliente";
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const inc=m=>m.type!=="fiado";
-let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
+let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,openG=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
 const tabs=[["home","💵","Caja"],["ag","📅","Turnos"],["cli","👤","Clientes"],["pts","⭐","Puntos"],["eq","👥","Equipo"],["gas","💸","Gastos"],["dat","💾","Datos"]];
 
 function sum(from,to){return db.movs.filter(m=>inc(m)&&m.date>=from&&m.date<=to).reduce((a,m)=>a+m.amount,0)}
@@ -334,9 +334,16 @@ function delPrice(id){const p=db.prices.find(x=>x.id===id);if(p&&confirm("¿Elim
 function cfg(){form("Configurar beneficio",[{k:"g",l:"Puntos necesarios por beneficio",t:"number",v:db.cfg.goal},{k:"b",l:"Beneficio",v:db.cfg.benefit}],v=>{const g=parseInt(v.g);if(!g||g<1)return false;db.cfg=Object.assign(db.cfg,{goal:g,benefit:v.b||"Beneficio"})})}
 function redeem(id){if(confirm("¿Canjear "+db.cfg.benefit+" para "+cname(id)+"?")){{const c=cl(id);c.pu=(c.pu!=null?c.pu:(c.redeemed||0)*db.cfg.goal)+db.cfg.goal;c.redeemed=(c.redeemed||0)+1}save();render()}}
 
-function gastos(){return`<h1>Gastos</h1><button class="b" onclick="gastoForm()">+ Nuevo gasto</button><div class="c"><div class="mu">Total de gastos</div><div class="big red">${money(db.gastos.reduce((a,g)=>a+g.amount,0))}</div></div>`+db.gastos.slice().reverse().map(g=>`<div class="c row"><div><b>${esc(g.concept)}</b><div class="mu">${fd(g.date)}${g.cat?" · "+esc(g.cat):""}</div></div><div><b class="red">${money(g.amount)}</b> <button class="b s w" onclick="delGasto('${g.id}')">✕</button></div></div>`).join("")+(!db.gastos.length?'<p class="mu">Sin gastos registrados.</p>':"")}
-function gastoForm(){form("Nuevo gasto",[{k:"c",l:"Concepto"},{k:"a",l:"Monto",t:"number"},{k:"d",l:"Fecha",t:"date",v:today()},{k:"cat",l:"Categoría",o:[["","Sin categoría"],["insumos","Insumos"],["servicios","Servicios"],["sueldos","Sueldos"],["otros","Otros"]]}],v=>{const a=parseFloat(v.a);if(!v.c||!(a>0)){alert("Completá concepto y monto");return false}db.gastos.push({id:uid(),concept:v.c,amount:a,date:v.d||today(),cat:v.cat})})}
-function delGasto(id){if(confirm("¿Eliminar gasto?")){db.gastos=db.gastos.filter(g=>g.id!==id);save();render()}}
+const gt=g=>g.tipo==="fijo"?"Fijo · vence el día "+g.dia+(g.monto?" · "+money(g.monto):""):"Variable";
+const gsal=id=>db.gmov.filter(m=>m.gid===id).reduce((a,m)=>a+(m.t==="cargo"?m.amt:-m.amt),0);
+const gtx=b=>b>0?"Debo "+money(b):b<0?"A favor "+money(-b):"Al día";
+function gastos(){if(openG)return fichaG();return`<h1>Gastos</h1>`+[...db.gastos].sort((a,b)=>(b.tipo==="fijo")-(a.tipo==="fijo")||(a.dia||0)-(b.dia||0)).map(g=>{const b=gsal(g.id);return`<div class="c row" onclick="openG='${g.id}';render();scrollTo(0,0)"><div><b>${esc(g.name)}</b><div class="mu">${gt(g)}</div></div><b class="${b>0?"red":"grn"}">${gtx(b)}</b></div>`}).join("")+(!db.gastos.length?'<p class="mu">Todavía no cargaste conceptos (alquiler, luz, etc.).</p>':"")+`<button class="b" onclick="gForm()">+ Nuevo concepto</button>`}
+function fichaG(){const g=db.gastos.find(x=>x.id===openG);if(!g){openG=null;return gastos()}const b=gsal(g.id),ms=db.gmov.filter(m=>m.gid===g.id).sort((a,b)=>(b.date+b.id).localeCompare(a.date+a.id));
+return`<button class="bk" onclick="openG=null;render()">‹ Gastos</button><div class="c row"><div><b>${esc(g.name)}</b><div class="mu">${gt(g)}</div></div><span class="big ${b>0?"red":"grn"}">${gtx(b)}</span></div><button class="b" onclick="gmForm('${g.id}','pago')">+ Registrar pago</button><div class="row" style="margin-top:8px"><button class="b s" onclick="gmForm('${g.id}','cargo')">+ Cargar deuda</button><button class="b s" onclick="gForm('${g.id}')">Editar</button><button class="b s" onclick="delG('${g.id}')">Eliminar</button></div><h2>Cuenta corriente</h2>`+ms.map(m=>`<div class="c row"><div><b>${m.t==="pago"?"Pago":"Deuda"}${m.n?" · "+esc(m.n):""}</b><div class="mu">${fd(m.date)}</div></div><div><b class="${m.t==="pago"?"grn":"red"}">${money(m.amt)}</b> <button class="b s w" onclick="delGm('${m.id}')">✕</button></div></div>`).join("")+(!ms.length?'<p class="mu">Sin movimientos.</p>':"")}
+function gForm(id){const g=db.gastos.find(x=>x.id===id)||{};form(id?"Editar concepto":"Nuevo concepto",[{k:"n",l:"Concepto (ej: Alquiler, Luz)",v:g.name},{k:"t",l:"Tipo de gasto",o:[["var","Variable"],["fijo","Fijo (vence todos los meses)"]],v:g.tipo||"var"},{k:"dia",l:"Día de vencimiento del mes (solo fijos)",t:"number",v:g.dia||""},{k:"mt",l:"Valor del gasto fijo (por mes)",t:"number",v:g.monto||""}],v=>{const dia=parseInt(v.dia);if(!v.n){alert("Escribí el concepto");return false}if(v.t==="fijo"&&!(dia>=1&&dia<=31)){alert("Ingresá el día de vencimiento (1 a 31)");return false}const mt=parseFloat(v.mt);if(v.t==="fijo"&&!(mt>0)){alert("Ingresá el valor del gasto fijo");return false}const o={name:v.n,tipo:v.t,dia:v.t==="fijo"?dia:0,monto:v.t==="fijo"?mt:0};if(id)Object.assign(g,o);else db.gastos.push(Object.assign(o,{id:uid()}))})}
+function gmForm(gid,t){form(t==="pago"?"Registrar pago":"Cargar deuda",[{k:"a",l:"Importe",t:"number",v:t==="pago"?Math.max(gsal(gid),0)||(db.gastos.find(g=>g.id===gid)||{}).monto||"":""},{k:"d",l:"Fecha",t:"date",v:today()},{k:"n",l:"Detalle (opcional)",v:""}],v=>{const a=parseFloat(v.a);if(!(a>0)||!v.d){alert("Ingresá el importe y la fecha");return false}db.gmov.push({id:uid(),gid,t,date:v.d,amt:a,n:v.n})})}
+function delGm(id){if(confirm("¿Eliminar este movimiento?")){db.gmov=db.gmov.filter(m=>m.id!==id);save();render()}}
+function delG(id){if(confirm("¿Eliminar el concepto y todos sus movimientos?")){db.gastos=db.gastos.filter(g=>g.id!==id);db.gmov=db.gmov.filter(m=>m.gid!==id);openG=null;save();render()}}
 function render(){
  if(!ready){$("#app").innerHTML='<p class="mu" style="text-align:center;margin-top:40vh">Cargando…</p>';return}
  licTick();if(PUB&&isLocked()){$("#nav").innerHTML="";$("#app").innerHTML=lockHtml();return}
