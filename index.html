@@ -32,7 +32,7 @@ nav div{display:flex;width:100%;max-width:480px}nav button{flex:1;background:non
 <nav><div id="nav"></div></nav>
 <script src="clave.js"></script>
 <script>
-let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],gastos:[],gmov:[],cfg:{goal:5,benefit:"Corte gratis",price:0,lockEnabled:false}};
+let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],gastos:[],gmov:[],cfg:{goal:5,benefit:"Corte gratis",price:0,lockEnabled:false,pointsEnabled:false}};
 let DB=null,ready=false,status="",last={};
 function save(){try{localStorage.setItem("barberia",JSON.stringify(db));status="✓ Guardado en este teléfono"}catch(e){status="⚠ No se pudo guardar"}const el=$("#st");if(el)el.textContent=status}
 function load(){try{const l=JSON.parse(localStorage.getItem("barberia"));if(l)db=Object.assign(db,l)}catch(e){}
@@ -50,7 +50,7 @@ const cname=id=>cl(id)?cl(id).name:"Sin cliente";
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const inc=m=>m.type!=="fiado";
 let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,openG=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
-const tabs=[["home","💵","Caja"],["ag","📅","Turnos"],["cli","👤","Clientes"],["pts","⭐","Puntos"],["eq","👥","Equipo"],["gas","💸","Gastos"],["dat","💾","Datos"]];
+const tabs=[["home","💵","Caja"],["ag","📅","Turnos"],["cli","👤","Clientes"],["eq","👥","Equipo"],["gas","💸","Gastos"],["dat","💾","Datos"]];
 
 function sum(from,to){return db.movs.filter(m=>inc(m)&&m.date>=from&&m.date<=to).reduce((a,m)=>a+m.amount,0)}
 function ranges(){const n=new Date(),t=iso(n),dow=(n.getDay()+6)%7,w=new Date(n);w.setDate(n.getDate()-dow);
@@ -136,7 +136,7 @@ function clients(){
   return`<button class="bk" onclick="openC=null;render()">‹ Clientes</button><h1>${esc(c.name)}</h1>
   <div class="c mu">📞 ${esc(c.phone)||"-"}<br>📍 ${esc(c.address)||"-"}<br>🎂 ${c.bday?c.bday.split("-").reverse().join("/"):"-"}</div>
   <div class="grid"><div class="c"><div class="mu">Gastó</div><div class="big">${money(spent(c.id))}</div></div><div class="c"><div class="mu">${d>0?"Debe":"Saldo"}</div><div class="big ${d>0?"red":"grn"}">${money(Math.abs(d))}</div></div><div class="c"><div class="mu">Puntos</div><div class="big grn">⭐ ${pts(c)}</div></div></div>
-  ${ptsCard(c)}
+  ${db.cfg.pointsEnabled?ptsCard(c):""}
   <h2>Cuenta corriente</h2><div class="row"><button class="b s" onclick="newMov('cobro','${c.id}')">Nuevo corte</button><button class="b s" onclick="newMov('pago','${c.id}')">Cobrar saldo pendiente</button></div>
   <button class="b s" style="margin-top:8px" onclick="newClient(cl('${c.id}'))">Editar datos</button>
   ${ms.map(m=>`<div class="c row" style="margin-top:8px"><div>${esc(m.concept)}<div class="mu">${m.date.split("-").reverse().join("/")} · ${payLbl(m)}${dn(m)}</div></div><b class="${m.type==="fiado"?"red":"grn"}">${m.type==="pago"?"-":""}${money(m.amount)}</b></div>`).join("")}`}
@@ -155,6 +155,7 @@ function datos(){const n=db.movs.length;
  <h2>Lista de precios</h2><div class="c"><button class="b" onclick="priceForm()">+ Agregar precio</button>${db.prices.map(p=>`<div class="row" style="margin-top:10px"><div><b>${esc(p.name)}</b><div class="mu">${money(p.price)}${p.cut?"":" · no suma punto"}</div></div><div><button class="b s w" onclick="priceForm('${p.id}')">Editar</button> <button class="b s w" onclick="delPrice('${p.id}')">✕</button></div></div>`).join("")||'<p class="mu" style="margin-bottom:0">Todavía no cargaste precios. Agregá tus cortes y productos para elegirlos al cobrar.</p>'}</div>
  <h2>Suscripción</h2><div class="c"><div class="row"><span class="mu">Código de cliente</span><b>${lic.id}</b></div><div class="row" style="margin-top:6px"><span class="mu">${PUB?(left()>=0?"Activa hasta":"Venció el"):"Sin control de suscripción"}</span><b>${PUB?fd(validUntil()):""}</b></div>${PUB?`<div class="row" style="margin-top:6px"><span class="mu">Días restantes</span><b class="${left()<=5?"red":"grn"}">${Math.max(0,left())}</b></div>`:""}${PUB?`<button class="b s" style="margin-top:10px" onclick="renewForm()">Ingresar clave de renovación</button>`:""}</div>
  <h2>Bloqueo de la app</h2><div class="c row"><div><b>Bloqueo por huella/PIN del celular</b><div class="mu">Pide desbloqueo al abrir la app. Predeterminado: desactivado.</div></div><button class="b s w" onclick="db.cfg.lockEnabled=!db.cfg.lockEnabled;if(!db.cfg.lockEnabled)sessionStorage.setItem('barberia_unlocked','1');save();render()">${db.cfg.lockEnabled?"Desactivar":"Activar"}</button></div>
+<h2>Sistema de puntos</h2><div class="c row"><div><b>Activar sistema de puntos por cortes</b><div class="mu">Suma puntos por cada corte y permite canjear beneficios. Predeterminado: desactivado.</div></div><button class="b s w" onclick="db.cfg.pointsEnabled=!db.cfg.pointsEnabled;save();render()">${db.cfg.pointsEnabled?"Desactivar":"Activar"}</button></div>
 <h2>Copia de seguridad</h2><div class="c"><p class="mu" style="margin-top:0">Los datos viven en este teléfono. La copia incluye todo: clientes, ventas, turnos, barberos, precios y configuración. Guardala en Drive o mandatela por WhatsApp.<br><b>${db.cfg.lastBackup?"Última copia: "+fd(db.cfg.lastBackup):"Todavía no hiciste ninguna copia."}</b></p><button class="b" onclick="backup()">Descargar copia completa</button></div>
  <div class="c"><p class="mu" style="margin-top:0">Si cambiás de celular o se rompió el tuyo: instalá la app, entrá a Datos y elegí acá tu archivo de copia. Recupera todo. (La suscripción es por celular: el nuevo tiene otro código de cliente y necesita una clave nueva.)</p><input type="file" accept=".json,application/json" onchange="restore(this)"></div>
  <h2>Caja en Excel</h2><div class="c"><p class="mu" style="margin-top:0">Todos los movimientos en un archivo CSV que se abre con Excel.</p><button class="b s" onclick="csv()">Descargar caja (CSV)</button></div>
