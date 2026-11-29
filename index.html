@@ -49,7 +49,7 @@ const cl=id=>db.clients.find(c=>c.id===id);
 const cname=id=>cl(id)?cl(id).name:"Sin cliente";
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const inc=m=>m.type!=="fiado";
-let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,openG=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
+let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,openG=null,openT=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
 const tabs=[["home","💵","Caja"],["ag","📅","Turnos"],["cli","👤","Clientes"],["eq","👥","Equipo"],["gas","💸","Gastos"],["dat","💾","Datos"]];
 
 function sum(from,to){return db.movs.filter(m=>inc(m)&&m.date>=from&&m.date<=to).reduce((a,m)=>a+m.amount,0)}
@@ -107,9 +107,10 @@ function newClient(c){
   if(!v.n){alert("Ingresá el nombre");return false}
   if(c)Object.assign(c,{name:v.n,phone:v.p,address:v.a,bday:v.b});else db.clients.push({id:uid(),name:v.n,phone:v.p,address:v.a,bday:v.b,redeemed:0})});
 }
-function newTurno(){
+function newTurnoAt(time){newTurno(time)}
+function newTurno(time){
  if(!db.clients.length){alert("Primero cargá un cliente");return}
- form("Nuevo turno · "+sel.split("-").reverse().join("/"),[{k:"c",l:"Cliente",s:1,o:clientOpts()},...(db.barbers.some(b=>!b.off)?[{k:"b",l:"Barbero",o:barberOpts(),v:db.cfg.lastB||""}]:[]),{k:"h",l:"Hora",t:"time",v:"10:00"},{k:"s",l:"Servicio",v:"Corte"}],v=>{
+ form("Nuevo turno · "+sel.split("-").reverse().join("/"),[{k:"c",l:"Cliente",s:1,o:clientOpts()},...(db.barbers.some(b=>!b.off)?[{k:"b",l:"Barbero",o:barberOpts(),v:db.cfg.lastB||""}]:[]),{k:"h",l:"Hora",t:"time",v:time||"10:00"},{k:"s",l:"Servicio",v:"Corte"}],v=>{
   if(!v.h){alert("Elegí la hora");return false}
   if(db.turnos.some(t=>t.date===sel&&t.time===v.h&&(t.barberId||"")===(v.b||""))&&!confirm("Ya hay un turno a esa hora. ¿Guardar igual?"))return false;
   if(v.b!==undefined)db.cfg.lastB=v.b;db.turnos.push({id:uid(),date:sel,time:v.h,clientId:v.c,barberId:v.b||"",service:v.s})});
@@ -123,13 +124,19 @@ function home(){if(rep)return informe();
  <h2>Movimientos del día</h2><input type="date" value="${hd}" onchange="hd=this.value||today();render()">${last.map(m=>`<div class="c row"><div>${esc(m.concept)}<div class="mu">${cname(m.clientId)} · ${m.date.split("-").reverse().join("/")}· ${payLbl(m)}${dn(m)}${m.barberId?" · ✂ "+esc(bname(m.barberId)):""}</div></div><div style="text-align:right"><b class="${m.type==="fiado"?"red":"grn"}">${money(m.amount)}</b><div style="margin-top:6px"><button class="b s w" onclick="editMov('${m.id}')">Editar</button> <button class="b s w" onclick="delMov('${m.id}')">✕</button></div></div></div>`).join("")||'<p class="mu">Sin movimientos este día.</p>'}`}
 
 function agenda(){const y=cm.getFullYear(),mo=cm.getMonth(),first=(new Date(y,mo,1).getDay()+6)%7,n=new Date(y,mo+1,0).getDate();
- let cells="LMXJVSD".split("").map(d=>`<span class="mu">${d}</span>`).join("")+"<span></span>".repeat(first);
- for(let d=1;d<=n;d++){const s=iso(new Date(y,mo,d));cells+=`<span class="d ${s===today()?"t":""} ${s===sel?"sel":""} ${db.turnos.some(t=>t.date===s)?"has":""}" onclick="sel='${s}';render()">${d}</span>`}
- const ts=db.turnos.filter(t=>t.date===sel).sort((a,b)=>a.time.localeCompare(b.time));
- const mn=cm.toLocaleDateString("es-AR",{month:"long",year:"numeric"});
- return`<h1>Turnos</h1><div class="row" style="margin-bottom:10px"><button class="b s w" onclick="cm=new Date(${y},${mo-1},1);render()">‹</button><b style="text-transform:capitalize">${mn}</b><button class="b s w" onclick="cm=new Date(${y},${mo+1},1);render()">›</button></div><div class="cal">${cells}</div>
- <h2>${sel.split("-").reverse().join("/")}</h2>${ts.map(t=>`<div class="c row"><div><b>${t.time}</b> · ${esc(cname(t.clientId))}<div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}</div></div><button class="b s w" onclick="db.turnos=db.turnos.filter(x=>x.id!=='${t.id}');save();render()">Quitar</button></div>`).join("")||'<p class="mu">Sin turnos este día.</p>'}
- <button class="b" onclick="newTurno()">+ Reservar turno</button>`}
+  let cells="LMXJVSD".split("").map(d=>`<span class="mu">${d}</span>`).join("")+"<span></span>".repeat(first);
+  for(let d=1;d<=n;d++){const s=iso(new Date(y,mo,d));cells+=`<span class="d ${s===today()?"t":""} ${s===sel?"sel":""} ${db.turnos.some(t=>t.date===s)?"has":""}" onclick="sel='${s}';render()">${d}</span>`}
+  const ts=db.turnos.filter(t=>t.date===sel).sort((a,b)=>a.time.localeCompare(b.time));
+  const mn=cm.toLocaleDateString("es-AR",{month:"long",year:"numeric"});
+  let lo=1440,hi=0;ts.forEach(t=>{const m=parseInt(t.time.split(":")[0])*60+parseInt(t.time.split(":")[1]);lo=Math.min(lo,m);hi=Math.max(hi,m+30)});
+  if(lo>=hi){lo=420;hi=1440}lo=Math.floor(lo/30)*30;
+  const R=[];
+  for(let s=lo;s<hi;s+=30){const hh=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+   const slotTs=ts.filter(t=>{const m=parseInt(t.time.split(":")[0])*60+parseInt(t.time.split(":")[1]);return m>=s && m<s+30});
+   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}</div></div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
+  return`<h1>Turnos</h1><div class="row" style="margin-bottom:10px"><button class="b s w" onclick="cm=new Date(${y},${mo-1},1);render()">‹</button><b style="text-transform:capitalize">${mn}</b><button class="b s w" onclick="cm=new Date(${y},${mo+1},1);render()">›</button></div><div class="cal">${cells}</div>
+  <h2>${sel.split("-").reverse().join("/")}</h2><div style="border:1px solid var(--bd);border-radius:14px;background:var(--card);overflow:hidden;margin-bottom:12px">${R.join("")}</div>
+  <button class="b" onclick="newTurno()">+ Reservar turno</button>`}
 
 function clients(){
  if(openC){const c=cl(openC);if(!c){openC=null;return clients()}const d=debt(c.id),ms=db.movs.filter(m=>m.clientId===c.id).sort((a,b)=>b.date.localeCompare(a.date));
