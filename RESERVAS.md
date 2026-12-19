@@ -25,7 +25,7 @@ Confirmás → se abre WhatsApp con el mensaje listo para el cliente
 
 - **Compartir la página**: *Datos → Página de turnos → Copiar link / Compartir por WhatsApp*.
 - **Recibir turnos**: la app revisa sola al abrirse y cada minuto mientras está abierta. Si hay turnos nuevos aparece un aviso en *Turnos* (y una notificación si activaste los avisos).
-- **Confirmar**: en la agenda, el turno web muestra **Confirmar y avisar** / **Rechazar**. Al confirmar se abre WhatsApp con el mensaje escrito para el cliente; al rechazar se libera el horario.
+- **Confirmar**: en Caja aparece el aviso de turnos pendientes, y en la agenda cada turno web muestra **Confirmar y avisar** / **Reagendar** / **Rechazar**. Confirmar abre WhatsApp con el mensaje para el cliente; Reagendar muestra los horarios libres del día, mueve el turno y ofrece el nuevo horario por WhatsApp; Rechazar libera el horario.
 - **Cliente nuevo**: si el teléfono no coincide con ningún cliente, la app lo crea con el nombre y WhatsApp que dejó en la página. Si coincide, se vincula al cliente existente.
 - **Logo**: *Página de turnos → Logo → Poner* (se ajusta solo a un tamaño chico).
 

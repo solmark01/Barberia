@@ -102,6 +102,72 @@ function compartirLink(){const w=db.cfg.web;window.open("https://wa.me/?text="+e
 const telDig=t=>String(t||"").replace(/\D/g,"");
 const mismoTel=(a,b)=>{a=telDig(a);b=telDig(b);if(!a||!b)return false;if(a===b)return true;const n=Math.min(a.length,b.length,10);return n>=8&&a.slice(-n)===b.slice(-n)};
 const pendWeb=()=>db.turnos.filter(t=>t.origen==="web"&&t.estadoWeb==="pendiente").length;
+const hhmm=t=>String(t||"").slice(0,5);
+function cajaTurnos(){
+ const t=[...db.turnos].filter(x=>x.origen==="web"&&x.estadoWeb==="pendiente").sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))[0];
+ if(!t)return "";
+ const c=cl(t.clientId)||{};
+ return `<div class="c" style="background:var(--acl)"><b>⏳ Tenés turnos pendientes por confirmar</b><div style="margin-top:6px">${esc(c.name||"Cliente web")} · ${fd(t.date)} ${t.time}</div><div class="row" style="margin-top:10px"><button class="b w" style="flex:1" onclick="confirmarTurnoWeb('${t.id}')">Confirmar</button><button class="b s w" style="flex:1" onclick="abrirReagendar('${t.id}')">Reagendar</button></div><button class="bk" style="margin-top:8px;padding:0" onclick="tab='ag';render()">Ver todos los turnos ›</button></div>`;
+}
+let reagendarId=null,reagDia="",reagOcup=null;
+function webHorario(){const w=db.cfg.web||{};return {abre:w.abre||"09:00",cierra:w.cierra||"19:00",domingo:w.domingo!==false,dur:parseInt(w.dur)||30}}
+function slotsWeb(f){
+ const h=webHorario(),dow=new Date(f+"T12:00:00").getDay();
+ if(dow===0&&h.domingo)return [];
+ const out=[];let t=tm(h.abre),fin=tm(h.cierra);
+ while(t+h.dur<=fin){out.push(String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0"));t+=h.dur}
+ return out;
+}
+async function nubeGet(path){
+ if(!nubeOk())throw new Error("Reservas online no configuradas");
+ const r=await fetch(NUBE.url+"/rest/v1/"+path,{headers:{apikey:NUBE.key,Authorization:"Bearer "+NUBE.key}});
+ if(!r.ok)throw new Error("Error de conexión ("+r.status+")");
+ return r.json();
+}
+async function abrirReagendar(id){
+ const t=db.turnos.find(x=>x.id===id);if(!t)return;
+ reagendarId=id;reagDia=t.date>=today()?t.date:today();reagOcup=null;tab="ag";render();
+ await cargarOcupadosReag();render();
+}
+async function cargarOcupadosReag(){
+ try{
+  const rows=await nubeGet("turnos_ocupados?slug=eq."+encodeURIComponent(db.cfg.web.slug)+"&fecha=eq."+reagDia+"&select=hora,barbero");
+  const t=db.turnos.find(x=>x.id===reagendarId);
+  const ocup=new Set([...rows.map(o=>hhmm(o.hora)),...db.turnos.filter(x=>x.id!==reagendarId&&x.date===reagDia).map(x=>hhmm(x.time))]);
+  if(t&&t.date===reagDia)ocup.delete(hhmm(t.time));
+  reagOcup=[...ocup];
+ }catch(e){reagOcup=[]}
+}
+function cerrarReag(){reagendarId=null;render()}
+function setReagDia(d){reagDia=d;reagOcup=null;render();cargarOcupadosReag().then(()=>render())}
+async function elegirHoraReag(h){
+ const t=db.turnos.find(x=>x.id===reagendarId);if(!t||!t.webId)return;
+ try{
+  const r=await nubeRpc("reagendar_turno",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_id:t.webId,p_fecha:reagDia,p_hora:h+":00"});
+  if(!r.ok)throw new Error(r.error||"No se pudo reagendar");
+  t.date=reagDia;t.time=h;save();
+  const c=cl(t.clientId)||{};
+  reagendarId=null;render();
+  waTurno(c,"Hola "+(c.name||"")+"! Ese turno lo tenemos ocupado. Lo podemos reagendar para el "+fd(t.date)+" a las "+t.time+". ¿Te sirve?");
+ }catch(e){alert("No se pudo reagendar: "+(e.message||e))}
+}
+function panelReagendar(){
+ const t=db.turnos.find(x=>x.id===reagendarId);
+ if(!t){reagendarId=null;return agenda()}
+ const c=cl(t.clientId)||{};
+ const hoy=new Date(),dias=[];
+ for(let i=0;i<14;i++){const d=new Date(hoy.getFullYear(),hoy.getMonth(),hoy.getDate()+i),f=iso(d);dias.push({f,n:d.getDate(),dia:["dom","lun","mar","mié","jue","vie","sáb"][d.getDay()],abierto:slotsWeb(f).length>0})}
+ const libres=reagOcup===null?null:slotsWeb(reagDia).filter(h=>{
+  if(reagDia===today()){const n=new Date();if(tm(h)<=n.getHours()*60+n.getMinutes())return false}
+  return !reagOcup.includes(h);
+ });
+ return `<button class="bk" onclick="cerrarReag()">‹ Turnos</button><h1>Reagendar turno</h1>
+ <div class="c"><b>${esc(c.name||"Cliente web")}</b><div class="mu">${fd(t.date)} · ${t.time}${t.service?" · "+esc(t.service):""}${c.phone?" · "+esc(c.phone):""}</div></div>
+ <h2>Nuevo día</h2><div class="row" style="flex-wrap:wrap;justify-content:flex-start">${dias.map(d=>`<button class="b ${d.f===reagDia?"":"s"} w" ${d.abierto?"":"disabled"} onclick="setReagDia('${d.f}')">${d.n} ${d.dia}</button>`).join("")}</div>
+ <h2>Horarios disponibles · ${fd(reagDia)}</h2>
+ ${libres===null?'<p class="mu">Buscando horarios…</p>':libres.length?`<div class="grid" style="grid-template-columns:repeat(4,1fr)">${libres.map(h=>`<button class="b s" onclick="elegirHoraReag('${h}')">${h}</button>`).join("")}</div>`:'<p class="mu">No hay horarios libres ese día. Elegí otro.</p>'}
+ <p class="mu" style="margin-top:12px">Al elegir el horario se mueve el turno y se abre WhatsApp con el aviso para el cliente.</p>`;
+}
 function avisarTurnos(n){
  try{
   if(!window.Notification||Notification.permission!=="granted")return;
@@ -149,7 +215,7 @@ async function confirmarTurnoWeb(id){
   if(!r.ok)throw new Error(r.error||"No se pudo confirmar");
   t.estadoWeb="confirmado";save();render();
   const c=cl(t.clientId)||{};
-  waTurno(c,"Hola "+(c.name||"")+"! Tu turno en "+((db.cfg.web&&db.cfg.web.nombre)||"la barbería")+" el "+fd(t.date)+" a las "+t.time+" quedó confirmado. ¡Te esperamos!");
+  waTurno(c,"Hola "+(c.name||"")+"! El turno del "+fd(t.date)+" a las "+t.time+" está confirmado. ¡Te esperamos!");
  }catch(e){alert("No se pudo confirmar: "+(e.message||e))}
 }
 async function rechazarTurnoWeb(id){
@@ -277,12 +343,12 @@ function newTurno(time){
 
 function home(){if(rep)return informe();
  const last=db.movs.filter(m=>m.date===hd);
- return`<h1>Caja</h1>${licChip()}<button class="b" onclick="newMov('cobro')">✂ Nuevo corte</button>
+ return`<h1>Caja</h1>${licChip()}${cajaTurnos()}<button class="b" onclick="newMov('cobro')">✂ Nuevo corte</button>
  <button class="b s" style="margin-top:8px" onclick="newMov('pago')">Cobrar saldo pendiente</button>
  <button class="b s" style="margin-top:8px" onclick="rep=true;render()">📊 Informe de ventas</button>
  <h2>Movimientos del día</h2><input type="date" value="${hd}" onchange="hd=this.value||today();render()">${last.map(m=>`<div class="c row"><div>${esc(m.concept)}<div class="mu">${cname(m.clientId)} · ${m.date.split("-").reverse().join("/")}· ${payLbl(m)}${dn(m)}${m.barberId?" · ✂ "+esc(bname(m.barberId)):""}</div></div><div style="text-align:right"><b class="${m.type==="fiado"?"red":"grn"}">${money(m.amount)}</b><div style="margin-top:6px"><button class="b s w" onclick="editMov('${m.id}')">Editar</button> <button class="b s w" onclick="delMov('${m.id}')">✕</button></div></div></div>`).join("")||'<p class="mu">Sin movimientos este día.</p>'}`}
 
-function agenda(){const y=cm.getFullYear(),mo=cm.getMonth(),first=(new Date(y,mo,1).getDay()+6)%7,n=new Date(y,mo+1,0).getDate();
+function agenda(){if(reagendarId)return panelReagendar();const y=cm.getFullYear(),mo=cm.getMonth(),first=(new Date(y,mo,1).getDay()+6)%7,n=new Date(y,mo+1,0).getDate();
   let cells="LMXJVSD".split("").map(d=>`<span class="mu">${d}</span>`).join("")+"<span></span>".repeat(first);
   for(let d=1;d<=n;d++){const s=iso(new Date(y,mo,d));cells+=`<span class="d ${s===today()?"t":""} ${s===sel?"sel":""} ${db.turnos.some(t=>t.date===s)?"has":""}" onclick="sel='${s}';render()">${d}</span>`}
   const ts=db.turnos.filter(t=>t.date===sel).sort((a,b)=>a.time.localeCompare(b.time));

@@ -381,3 +381,55 @@ begin
   if v_n = 0 then return jsonb_build_object('ok', false, 'error', 'El turno no existe o ya estaba cancelado.'); end if;
   return jsonb_build_object('ok', true);
 end $$;
+
+-- Mover un turno a otro día/hora desde la app.
+create or replace function public.reagendar_turno(p_slug text, p_secret text, p_id uuid, p_fecha date, p_hora time)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_id uuid := _shop_por_secreto(p_slug, p_secret);
+  v_shop shops%rowtype;
+  v_dow int;
+  v_rangos jsonb;
+  v_ok boolean := false;
+  v_hoy date;
+  v_ahora time;
+  v_r record;
+  v_n int;
+begin
+  if v_id is null then return jsonb_build_object('ok', false, 'error', 'Clave inválida'); end if;
+  select * into v_shop from shops where id = v_id;
+  v_hoy := (now() at time zone v_shop.zona)::date;
+  v_ahora := (now() at time zone v_shop.zona)::time;
+
+  if p_fecha is null or p_hora is null then
+    return jsonb_build_object('ok', false, 'error', 'Elegí día y hora.');
+  end if;
+  if p_fecha < v_hoy or (p_fecha = v_hoy and p_hora <= v_ahora) then
+    return jsonb_build_object('ok', false, 'error', 'Elegí un horario futuro.');
+  end if;
+
+  v_dow := extract(dow from p_fecha)::int;
+  v_rangos := coalesce(v_shop.horario -> v_dow::text, '[]'::jsonb);
+  for v_r in select (e->>0) as ini, (e->>1) as fin from jsonb_array_elements(v_rangos) e loop
+    if p_hora >= (v_r.ini)::time
+       and (p_hora + make_interval(mins => v_shop.duracion))::time <= (v_r.fin)::time then
+      v_ok := true;
+    end if;
+  end loop;
+  if not v_ok then
+    return jsonb_build_object('ok', false, 'error', 'La barbería está cerrada a esa hora.');
+  end if;
+
+  begin
+    update turnos_web set fecha = p_fecha, hora = p_hora
+    where id = p_id and shop_id = v_id and estado in ('pendiente', 'importado', 'confirmado');
+    get diagnostics v_n = row_count;
+  exception when unique_violation then
+    return jsonb_build_object('ok', false, 'error', 'Ese horario ya está ocupado. Elegí otro.');
+  end;
+  if v_n = 0 then
+    return jsonb_build_object('ok', false, 'error', 'El turno no existe.');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
