@@ -19,6 +19,7 @@ create table if not exists public.shops (
   barberos jsonb not null default '[]'::jsonb,
   duracion int not null default 30 check (duracion between 5 and 240),
   zona text not null default 'America/Argentina/Buenos_Aires',
+  logo text not null default '',
   activo boolean not null default true,
   creado timestamptz not null default now(),
   actualizado timestamptz not null default now()
@@ -45,13 +46,14 @@ create table if not exists public.clientes_web (
 create table if not exists public.turnos_web (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references public.shops(id) on delete cascade,
-  code text not null,
+  code text not null default '',
+  telefono text not null default '',
   cliente_nombre text not null default '',
   fecha date not null,
   hora time not null,
   barbero text not null default '',
   servicio text not null default '',
-  estado text not null default 'pendiente' check (estado in ('pendiente','importado','cancelado')),
+  estado text not null default 'pendiente' check (estado in ('pendiente','importado','cancelado','confirmado')),
   creado timestamptz not null default now()
 );
 
@@ -62,7 +64,7 @@ create unique index if not exists turnos_web_slot
 -- ---------- Vistas públicas (solo datos no sensibles) ----------
 
 create or replace view public.shops_publicos as
-  select slug, name, address, phone, horario, servicios, barberos, duracion
+  select slug, name, address, phone, horario, servicios, barberos, duracion, logo
   from public.shops
   where activo;
 
@@ -144,6 +146,7 @@ begin
     servicios = coalesce(c->'servicios', servicios),
     barberos = coalesce(c->'barberos', barberos),
     duracion = coalesce((c->>'duracion')::int, duracion),
+    logo = coalesce(c->>'logo', logo),
     activo = true,
     actualizado = now()
   where id = v_id;
@@ -160,7 +163,7 @@ begin
   if v_id is null then return jsonb_build_object('ok', false); end if;
   select jsonb_build_object(
     'ok', true, 'slug', slug, 'name', name, 'address', address, 'phone', phone,
-    'horario', horario, 'servicios', servicios, 'barberos', barberos, 'duracion', duracion
+    'horario', horario, 'servicios', servicios, 'barberos', barberos, 'duracion', duracion, 'logo', logo
   ) into v from shops where id = v_id;
   return v;
 end $$;
@@ -212,10 +215,11 @@ begin
   return jsonb_build_object('ok', true, 'nombre', split_part(v_nombre, ' ', 1));
 end $$;
 
--- Reservar un turno desde la página web.
+-- Reservar un turno desde la página web (libre: nombre y WhatsApp, sin código).
 create or replace function public.reservar(
   p_slug text,
-  p_code text,
+  p_nombre text,
+  p_telefono text,
   p_fecha date,
   p_hora time,
   p_barbero text default '',
@@ -224,7 +228,8 @@ create or replace function public.reservar(
 language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_shop shops%rowtype;
-  v_cli clientes_web%rowtype;
+  v_nombre text := left(trim(coalesce(p_nombre, '')), 80);
+  v_tel text := regexp_replace(coalesce(p_telefono, ''), '[^0-9]', '', 'g');
   v_barbero text := trim(coalesce(p_barbero, ''));
   v_dow int;
   v_rangos jsonb;
@@ -243,10 +248,11 @@ begin
   v_hoy := (now() at time zone v_shop.zona)::date;
   v_ahora := (now() at time zone v_shop.zona)::time;
 
-  select * into v_cli from clientes_web
-  where shop_id = v_shop.id and code = upper(trim(p_code)) and activo;
-  if not found then
-    return jsonb_build_object('ok', false, 'error', 'Código no encontrado. Pedíselo a tu barbería.');
+  if length(v_nombre) < 2 then
+    return jsonb_build_object('ok', false, 'error', 'Escribí tu nombre.');
+  end if;
+  if length(v_tel) < 6 then
+    return jsonb_build_object('ok', false, 'error', 'Escribí tu número de WhatsApp.');
   end if;
 
   if p_fecha is null or p_hora is null then
@@ -275,9 +281,9 @@ begin
   end if;
 
   select count(*) into v_pend from turnos_web
-  where shop_id = v_shop.id and code = v_cli.code and estado = 'pendiente' and fecha >= v_hoy;
-  if v_pend >= 3 then
-    return jsonb_build_object('ok', false, 'error', 'Ya tenés varios turnos sin confirmar. Esperá a la barbería o elegí otro día.');
+  where shop_id = v_shop.id and telefono = v_tel and estado = 'pendiente' and fecha >= v_hoy;
+  if v_pend >= 2 then
+    return jsonb_build_object('ok', false, 'error', 'Ya pediste turnos que la barbería todavía no confirmó. Esperá o elegí otro día.');
   end if;
 
   -- Barbero pedido: si no existe en la lista, se ignora.
@@ -301,8 +307,8 @@ begin
   end if;
 
   begin
-    insert into turnos_web (shop_id, code, cliente_nombre, fecha, hora, barbero, servicio)
-    values (v_shop.id, v_cli.code, v_cli.nombre, p_fecha, p_hora, v_barbero, left(coalesce(p_servicio, ''), 40))
+    insert into turnos_web (shop_id, telefono, cliente_nombre, fecha, hora, barbero, servicio)
+    values (v_shop.id, v_tel, v_nombre, p_fecha, p_hora, v_barbero, left(coalesce(p_servicio, ''), 40))
     returning id into v_id;
   exception when unique_violation then
     return jsonb_build_object('ok', false, 'error', 'Ese horario se acaba de ocupar. Elegí otro.');
@@ -320,7 +326,7 @@ begin
   if v_id is null then return jsonb_build_object('ok', false, 'error', 'Clave inválida'); end if;
   select (now() at time zone zona)::date into v_hoy from shops where id = v_id;
   select coalesce(jsonb_agg(jsonb_build_object(
-      'id', id, 'code', code, 'cliente_nombre', cliente_nombre,
+      'id', id, 'code', code, 'telefono', telefono, 'cliente_nombre', cliente_nombre,
       'fecha', fecha, 'hora', to_char(hora, 'HH24:MI'),
       'barbero', barbero, 'servicio', servicio, 'creado', creado
     ) order by creado), '[]'::jsonb)
@@ -343,7 +349,35 @@ begin
   get diagnostics v_n = row_count;
   -- Limpieza: los turnos ya importados o cancelados no se guardan para siempre.
   delete from turnos_web
-  where shop_id = v_id and estado in ('importado', 'cancelado')
+  where shop_id = v_id and estado in ('importado', 'cancelado', 'confirmado')
     and creado < now() - interval '60 days';
   return jsonb_build_object('ok', true, 'marcados', v_n);
+end $$;
+
+-- Confirmar un turno desde la app (la barbería lo aprueba).
+create or replace function public.confirmar_turno(p_slug text, p_secret text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_id uuid := _shop_por_secreto(p_slug, p_secret); v_n int;
+begin
+  if v_id is null then return jsonb_build_object('ok', false, 'error', 'Clave inválida'); end if;
+  update turnos_web set estado = 'confirmado'
+  where id = p_id and shop_id = v_id and estado in ('pendiente', 'importado');
+  get diagnostics v_n = row_count;
+  if v_n = 0 then return jsonb_build_object('ok', false, 'error', 'El turno no existe o ya estaba confirmado.'); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Rechazar un turno desde la app (libera el horario).
+create or replace function public.cancelar_turno(p_slug text, p_secret text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_id uuid := _shop_por_secreto(p_slug, p_secret); v_n int;
+begin
+  if v_id is null then return jsonb_build_object('ok', false, 'error', 'Clave inválida'); end if;
+  update turnos_web set estado = 'cancelado'
+  where id = p_id and shop_id = v_id and estado <> 'cancelado';
+  get diagnostics v_n = row_count;
+  if v_n = 0 then return jsonb_build_object('ok', false, 'error', 'El turno no existe o ya estaba cancelado.'); end if;
+  return jsonb_build_object('ok', true);
 end $$;

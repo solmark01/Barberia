@@ -11,7 +11,8 @@ body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,-apple-sy
 h1{font-size:22px;margin:8px 0 6px}h2{font-size:15px;color:var(--mu);font-weight:600;margin:20px 0 8px}
 .c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:10px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px}.mu{color:var(--mu);font-size:13px}
-input{width:100%;padding:14px;border:1px solid var(--bd);border-radius:10px;background:var(--card);margin:4px 0 10px;font:inherit;color:var(--tx);text-transform:uppercase;letter-spacing:3px;text-align:center;font-weight:700}
+label{font-size:13px;color:var(--mu);display:block;margin-top:10px}
+input{width:100%;padding:13px;border:1px solid var(--bd);border-radius:10px;background:var(--card);margin:4px 0 4px;font:inherit;color:var(--tx)}
 .b{background:var(--ac);color:#fff;border:0;border-radius:12px;padding:13px 16px;width:100%;font-weight:600;font-size:16px}
 .b:disabled{opacity:.4}.b.s{background:var(--acl);color:var(--ac)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -31,7 +32,7 @@ input{width:100%;padding:14px;border:1px solid var(--bd);border-radius:10px;back
 .err{color:var(--rd);font-weight:600;margin-top:10px;min-height:1em}
 .ok{font-size:44px;text-align:center;margin:8px 0}
 .hero{display:flex;gap:12px;align-items:center;margin:6px 0 14px}
-.avatar{width:48px;height:48px;border-radius:12px;background:var(--acl);color:var(--ac);display:flex;align-items:center;justify-content:center;font-size:24px;flex:none}
+.avatar{width:48px;height:48px;border-radius:12px;background:var(--acl);color:var(--ac);display:flex;align-items:center;justify-content:center;font-size:24px;flex:none;object-fit:cover}
 a{color:var(--ac)}
 </style></head><body>
 <div id="app"><p class="mu" style="text-align:center;margin-top:40vh">Cargando…</p></div>
@@ -41,7 +42,7 @@ const $=s=>document.querySelector(s);
 const A=$("#app");
 const params=new URLSearchParams(location.search);
 const slug=(params.get("b")||params.get("barberia")||"").toLowerCase().trim();
-let shop=null,code="",nombre="",fecha="",hora="",barbero="",servicio="",ocupados=[],cargando=false,msg="";
+let shop=null,datos={nombre:"",tel:""},fecha="",hora="",barbero="",servicio="",ocupados=[],cargando=false,msg="";
 
 const tm=t=>{const h=String(t).split(":");return (+h[0])*60+(+h[1]||0)};
 const fmt=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
@@ -49,6 +50,7 @@ const horaDe=t=>String(t||"").slice(0,5);
 const fd=d=>String(d).split("-").reverse().join("/");
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const K=()=>"reserva_datos_"+slug;
 
 function nubeLista(){return !!(window.NUBE&&NUBE.url&&NUBE.key&&!/TU-PROYECTO/.test(NUBE.url))}
 async function api(path,opts){
@@ -111,7 +113,7 @@ async function init(){
     return;
   }
   try{
-    const rows=await api("shops_publicos?slug=eq."+encodeURIComponent(slug)+"&select=name,address,phone,horario,servicios,barberos,duracion");
+    const rows=await api("shops_publicos?slug=eq."+encodeURIComponent(slug)+"&select=name,address,phone,horario,servicios,barberos,duracion,logo");
     if(!rows.length){
       A.innerHTML=`<div class="c"><b>No encontramos esta barbería.</b><div class="mu">Puede que la página esté desactivada. Consultá con la barbería.</div></div>`;
       return;
@@ -122,11 +124,8 @@ async function init(){
     document.title="Turnos · "+shop.name;
     servicio=shop.servicios[0]||"";
     try{
-      const saved=localStorage.getItem("reserva_codigo_"+slug);
-      if(saved){
-        const r=await rpc("validar_codigo",{p_slug:slug,p_code:saved});
-        if(r.ok){code=saved;nombre=r.nombre}else localStorage.removeItem("reserva_codigo_"+slug);
-      }
+      const d=JSON.parse(localStorage.getItem(K())||"null");
+      if(d&&d.nombre&&d.tel)datos={nombre:d.nombre,tel:d.tel};
     }catch(e){}
     const hoy=new Date();
     fecha=iso(hoy);
@@ -142,24 +141,22 @@ async function init(){
 }
 
 function header(){
-  return `<div class="hero"><div class="avatar">✂</div><div><h1 style="margin:0">${esc(shop.name)}</h1><div class="mu">${esc(shop.address||"")}${shop.phone?" · <a href='tel:"+esc(shop.phone)+"'>"+esc(shop.phone)+"</a>":""}</div></div></div>`;
+  const logo=shop.logo?`<img class="avatar" src="${esc(shop.logo)}" alt="">`:`<div class="avatar">✂</div>`;
+  return `<div class="hero">${logo}<div><h1 style="margin:0">${esc(shop.name)}</h1><div class="mu">${esc(shop.address||"")}${shop.phone?" · <a href='tel:"+esc(shop.phone)+"'>"+esc(shop.phone)+"</a>":""}</div></div></div>`;
 }
 
-async function entrar(){
-  const v=(($("#cod")&&$("#cod").value)||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
-  if(v.length<4){msg="Escribí tu código completo.";render();return}
-  msg="";
-  try{
-    const r=await rpc("validar_codigo",{p_slug:slug,p_code:v});
-    if(!r.ok){msg="Código no encontrado. Revisalo o pedíselo a tu barbería.";render();return}
-    code=v;nombre=r.nombre;
-    try{localStorage.setItem("reserva_codigo_"+slug,v)}catch(e){}
-    render();
-  }catch(e){msg="Sin conexión. Probá de nuevo.";render()}
+function entrar(){
+  const nom=($("#nom")&&$("#nom").value||"").trim();
+  const tel=($("#tel")&&$("#tel").value||"").replace(/\D/g,"");
+  if(nom.length<2){msg="Escribí tu nombre.";render();return}
+  if(tel.length<6){msg="Escribí tu número de WhatsApp.";render();return}
+  datos={nombre:nom.slice(0,60),tel};
+  try{localStorage.setItem(K(),JSON.stringify(datos))}catch(e){}
+  msg="";render();
 }
 function salir(){
-  code="";nombre="";hora="";
-  try{localStorage.removeItem("reserva_codigo_"+slug)}catch(e){}
+  datos={};hora="";
+  try{localStorage.removeItem(K())}catch(e){}
   render();
 }
 function setServicio(i){servicio=shop.servicios[i]||"";render()}
@@ -172,14 +169,14 @@ async function confirmar(){
   if(!hora||cargando)return;
   cargando=true;msg="";
   try{
-    const r=await rpc("reservar",{p_slug:slug,p_code:code,p_fecha:fecha,p_hora:hora+":00",p_barbero:barbero||"",p_servicio:servicio||""});
+    const r=await rpc("reservar",{p_slug:slug,p_nombre:datos.nombre,p_telefono:datos.tel,p_fecha:fecha,p_hora:hora+":00",p_barbero:barbero||"",p_servicio:servicio||""});
     if(!r.ok){
       msg=r.error||"No se pudo reservar.";
       await cargarOcupados();
       cargando=false;render();return;
     }
     const bh=r.barbero||barbero;
-    A.innerHTML=`<div class="c" style="text-align:center"><div class="ok">✅</div><h1 style="font-size:20px">Turno reservado</h1><p>${esc(nombre)}, te esperamos el <b>${fd(fecha)}</b> a las <b>${hora}</b>.${bh?" Con <b>"+esc(bh)+"</b>.":""}</p><p class="mu">La barbería ya lo ve en su agenda.</p></div><button class="b s" onclick="otro()">Reservar otro turno</button>`;
+    A.innerHTML=`<div class="c" style="text-align:center"><div class="ok">✅</div><h1 style="font-size:20px">Turno pedido</h1><p>${esc(datos.nombre)}, quedó reservado el <b>${fd(fecha)}</b> a las <b>${hora}</b>.${bh?" Con <b>"+esc(bh)+"</b>.":""}</p><p class="mu">La barbería ya lo ve en su agenda y te puede escribir a tu WhatsApp.</p></div><button class="b s" onclick="otro()">Pedir otro turno</button>`;
     cargando=false;
   }catch(e){
     msg="Sin conexión. Revisá internet y probá de nuevo.";
@@ -189,13 +186,16 @@ async function confirmar(){
 
 function render(){
   if(!shop)return;
-  if(!code){
-    A.innerHTML=header()+`<div class="c"><h2 style="margin-top:0">Tu código de cliente</h2><p class="mu" style="margin-top:0">Pedíselo a tu barbería. Con él se vinculan tus turnos, tus puntos y tu cuenta.</p><input id="cod" maxlength="10" placeholder="Ej: 7K4Q2M" autocomplete="off" autocapitalize="characters"><button class="b" onclick="entrar()">Continuar</button><p class="err">${esc(msg)}</p></div>`;
+  if(!datos.nombre||!datos.tel){
+    A.innerHTML=header()+`<div class="c"><h2 style="margin-top:0">Pedí tu turno</h2><p class="mu" style="margin-top:0">Dejanos tu nombre y WhatsApp. La próxima vez no te lo pedimos de nuevo en este teléfono.</p>
+    <label>Nombre</label><input id="nom" maxlength="60" placeholder="Tu nombre" autocomplete="name" autocapitalize="words">
+    <label>WhatsApp</label><input id="tel" type="tel" inputmode="tel" maxlength="25" placeholder="Ej: 11 5555 4444" autocomplete="tel">
+    <button class="b" style="margin-top:12px" onclick="entrar()">Continuar</button><p class="err">${esc(msg)}</p></div>`;
     return;
   }
   const dias=proximos14(),hs=slotsDe(fecha);
   A.innerHTML=header()+
-  `<div class="c row"><div>Hola, <b>${esc(nombre)}</b><div class="mu">Tu código: ${esc(code)}</div></div><button class="b s" style="width:auto;padding:8px 12px;font-size:13px" onclick="salir()">Cambiar</button></div>`+
+  `<div class="c row"><div>Hola, <b>${esc(datos.nombre)}</b><div class="mu">WhatsApp: ${esc(datos.tel)}</div></div><button class="b s" style="width:auto;padding:8px 12px;font-size:13px" onclick="salir()">Cambiar</button></div>`+
   (shop.servicios.length?`<h2>Servicio</h2><div class="chips">${shop.servicios.map((s,i)=>`<button class="chip ${s===servicio?"on":""}" onclick="setServicio(${i})">${esc(s)}</button>`).join("")}</div>`:"")+
   (shop.barberos.length?`<h2>Barbero</h2><div class="chips"><button class="chip ${!barbero?"on":""}" onclick="setBarbero(-1)">Cualquiera</button>${shop.barberos.map((b,i)=>`<button class="chip ${b===barbero?"on":""}" onclick="setBarbero(${i})">${esc(b)}</button>`).join("")}</div>`:"")+
   `<h2>Día</h2><div class="dias">${dias.map(d=>`<button class="dia ${d.iso===fecha?"on":""}" ${d.abierto?"":"disabled"} onclick="setFecha('${d.iso}')"><b>${d.n}</b><span>${d.dia}</span></button>`).join("")}</div>`+

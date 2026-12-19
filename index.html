@@ -87,11 +87,9 @@ function form(title,fields,ok,pv){
 const clientOpts=(blank)=>[...(blank?[["","Sin cliente"]]:[]),...db.clients.map(c=>[c.id,c.name])];
 
 /* ---------- Página de turnos online ---------- */
-const CODE_A="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const nubeOk=()=>!!(window.NUBE&&NUBE.url&&NUBE.key&&!/TU-PROYECTO/.test(NUBE.url));
 const webOn=()=>nubeOk()&&!!(db.cfg.web&&db.cfg.web.slug&&db.cfg.web.secret);
 const nuevoSecreto=()=>[...crypto.getRandomValues(new Uint8Array(24))].map(x=>x.toString(16).padStart(2,"0")).join("");
-function ensureCode(c){if(!c.code){let k;do{k=[...crypto.getRandomValues(new Uint8Array(6))].map(x=>CODE_A[x%32]).join("")}while(db.clients.some(x=>x!==c&&x.code===k));c.code=k}return c.code}
 async function nubeRpc(fn,body){
  if(!nubeOk())throw new Error("Reservas online no configuradas");
  const r=await fetch(NUBE.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{"Content-Type":"application/json",apikey:NUBE.key,Authorization:"Bearer "+NUBE.key},body:JSON.stringify(body||{})});
@@ -101,24 +99,82 @@ function horarioJSON(w){const h={};for(let d=0;d<7;d++)h[d]=(d===0&&w.domingo!==
 function webUrl(){try{const u=new URL("reservar.html",location.href);u.searchParams.set("b",db.cfg.web.slug);return u.href}catch(e){return "reservar.html?b="+db.cfg.web.slug}}
 function copiarLink(){const t=webUrl();(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).then(()=>alert("Link copiado:\n"+t)).catch(()=>prompt("Copiá el link:",t))}
 function compartirLink(){const w=db.cfg.web;window.open("https://wa.me/?text="+encodeURIComponent("Reservá tu turno en "+(w.nombre||"la barbería")+": "+webUrl()),"_blank")}
-function shareCode(id){const c=cl(id);if(!c)return;ensureCode(c);save();
- const txt="Hola "+(c.name||"")+"! Tu código para reservar turno online es "+c.code+". Reservá acá: "+webUrl();
- let tel=String(c.phone||"").replace(/\D/g,"");if(tel.length===10)tel="549"+tel;
- window.open("https://wa.me/"+(tel||"")+"?text="+encodeURIComponent(txt),"_blank")}
-function syncClientesBg(){
- if(!webOn()||!navigator.onLine)return;
- db.clients.forEach(ensureCode);
- nubeRpc("subir_clientes",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_clientes:db.clients.map(c=>({code:c.code,nombre:c.name,telefono:c.phone||""}))}).catch(()=>{})}
+const telDig=t=>String(t||"").replace(/\D/g,"");
+const mismoTel=(a,b)=>{a=telDig(a);b=telDig(b);if(!a||!b)return false;if(a===b)return true;const n=Math.min(a.length,b.length,10);return n>=8&&a.slice(-n)===b.slice(-n)};
+const pendWeb=()=>db.turnos.filter(t=>t.origen==="web"&&t.estadoWeb==="pendiente").length;
+function avisarTurnos(n){
+ try{
+  if(!window.Notification||Notification.permission!=="granted")return;
+  const o={body:n+" turno"+(n>1?"s":"")+" nuevo"+(n>1?"s":"")+" para confirmar",icon:"icon-192.png",tag:"turnos-web"};
+  if(navigator.serviceWorker&&navigator.serviceWorker.controller)navigator.serviceWorker.ready.then(r=>r.showNotification("Nuevo turno web",o)).catch(()=>{});
+  else new Notification("Nuevo turno web",o);
+ }catch(e){}
+}
+function pedirAvisos(){
+ if(!window.Notification){alert("Este navegador no permite avisos.");return}
+ Notification.requestPermission().then(p=>{render();if(p==="granted")alert("Avisos activados.")})
+}
+function elegirLogo(){
+ const inp=document.createElement("input");inp.type="file";inp.accept="image/png,image/jpeg,image/webp";
+ inp.onchange=()=>{
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const img=new Image(),u=URL.createObjectURL(f);
+  img.onload=()=>{
+   const max=256;let w=img.width,h=img.height;
+   const k=Math.min(1,max/Math.max(w,h));w=Math.round(w*k);h=Math.round(h*k);
+   const cv=document.createElement("canvas");cv.width=w;cv.height=h;
+   cv.getContext("2d").drawImage(img,0,0,w,h);
+   URL.revokeObjectURL(u);
+   const d=cv.toDataURL("image/png");
+   if(d.length>180000){alert("La imagen es muy pesada. Probá con otra más simple.");return}
+   db.cfg.web=db.cfg.web||{};db.cfg.web.logo=d;save();render();
+   if(confirm("Logo guardado. ¿Lo publicamos ahora en la página?"))actualizarPagina();
+  };
+  img.onerror=()=>alert("No se pudo leer la imagen.");
+  img.src=u;
+ };
+ inp.click();
+}
+function waTurno(c,texto){
+ let tel=String(c&&c.phone||"").replace(/\D/g,"");
+ if(tel.length===10)tel="549"+tel;
+ if(!tel){alert("El cliente no tiene teléfono cargado.");return}
+ window.open("https://wa.me/"+tel+"?text="+encodeURIComponent(texto),"_blank");
+}
+async function confirmarTurnoWeb(id){
+ const t=db.turnos.find(x=>x.id===id);if(!t||!t.webId)return;
+ if(!confirm("¿Confirmar el turno y avisar al cliente por WhatsApp?"))return;
+ try{
+  const r=await nubeRpc("confirmar_turno",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_id:t.webId});
+  if(!r.ok)throw new Error(r.error||"No se pudo confirmar");
+  t.estadoWeb="confirmado";save();render();
+  const c=cl(t.clientId)||{};
+  waTurno(c,"Hola "+(c.name||"")+"! Tu turno en "+((db.cfg.web&&db.cfg.web.nombre)||"la barbería")+" el "+fd(t.date)+" a las "+t.time+" quedó confirmado. ¡Te esperamos!");
+ }catch(e){alert("No se pudo confirmar: "+(e.message||e))}
+}
+async function rechazarTurnoWeb(id){
+ const t=db.turnos.find(x=>x.id===id);if(!t||!t.webId)return;
+ if(!confirm("¿Rechazar este turno? Se libera el horario."))return;
+ try{
+  const r=await nubeRpc("cancelar_turno",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_id:t.webId});
+  if(!r.ok)throw new Error(r.error||"No se pudo rechazar");
+  const c=cl(t.clientId)||{};
+  db.turnos=db.turnos.filter(x=>x.id!==id);save();render();
+  if(confirm("¿Avisarle al cliente por WhatsApp que no hay lugar?"))waTurno(c,"Hola "+(c.name||"")+"! No pudimos tomar tu turno del "+fd(t.date)+" a las "+t.time+". Escribinos y te damos otro horario.");
+ }catch(e){alert("No se pudo rechazar: "+(e.message||e))}
+}
 function webCard(){
  if(!nubeOk())return `<div class="c mu">Reservas online: falta completar nube.js en esta instalación.</div>`;
  const w=db.cfg.web;
- if(!w||!w.slug)return `<div class="c"><p class="mu" style="margin-top:0">Tus clientes reservan solos desde una página web y el turno llega a esta agenda con su código de cliente.</p><button class="b" onclick="paginaForm()">Crear mi página de turnos</button><button class="b s" style="margin-top:8px" onclick="conectarForm()">Conectar una página existente</button></div>`;
+ if(!w||!w.slug)return `<div class="c"><p class="mu" style="margin-top:0">Tus clientes piden turno desde una página web con su nombre y WhatsApp, sin códigos, y el turno llega a esta agenda.</p><button class="b" onclick="paginaForm()">Crear mi página de turnos</button><button class="b s" style="margin-top:8px" onclick="conectarForm()">Conectar una página existente</button></div>`;
  return `<div class="c"><div class="row"><div><b>${esc(w.nombre||"Mi barbería")}</b><div class="mu">${w.activo?"Publicada":"Sin publicar"}</div></div><span class="${w.activo?"grn":"mu"}" style="font-size:20px">●</span></div>
  <div class="c" style="background:var(--acl);border-color:var(--acl);margin:10px 0;word-break:break-all"><b style="font-size:13px">${esc(webUrl())}</b></div>
  <button class="b" onclick="copiarLink()">Copiar link</button>
  <button class="b s" style="margin-top:8px" onclick="compartirLink()">Compartir por WhatsApp</button>
  <div class="row" style="margin-top:8px"><button class="b s" onclick="paginaForm()">Editar</button><button class="b s" onclick="actualizarPagina()">Actualizar</button></div>
  <button class="b s" style="margin-top:8px" onclick="traerTurnos()">🌐 Traer turnos web</button>
+ <div class="row" style="margin-top:8px"><div class="row" style="gap:10px">${w.logo?`<img src="${w.logo}" alt="" style="width:40px;height:40px;border-radius:10px;object-fit:cover">`:""}<span class="mu">Logo de la página</span></div><button class="b s w" onclick="elegirLogo()">${w.logo?"Cambiar":"Poner"}</button></div>
+ ${window.Notification?(Notification.permission==="granted"?`<div class="mu grn" style="margin-top:8px">🔔 Avisos activados</div>`:`<button class="b s" style="margin-top:8px" onclick="pedirAvisos()">🔔 Activar avisos de turnos</button>`):""}
  <p class="mu" style="margin:8px 0 0">Última actualización: ${w.publicado?fd(w.publicado):"-"}</p></div>`}
 function paginaForm(){
  const w=db.cfg.web||{};
@@ -157,12 +213,9 @@ async function actualizarPagina(){
  if(!w||!w.slug||!w.secret){alert("Primero creá la página.");return}
  if(!navigator.onLine){alert("Sin conexión a internet. Guardamos los cambios y los subís cuando tengas señal.");return}
  try{
-  db.clients.forEach(ensureCode);
-  const cfgJ={name:w.nombre,address:w.direccion||"",phone:w.tel||"",horario:horarioJSON(w),servicios:String(w.servicios||"").split(",").map(s=>s.trim()).filter(Boolean),barberos:db.barbers.filter(b=>!b.off).map(b=>b.name),duracion:parseInt(w.dur)||30};
+  const cfgJ={name:w.nombre,address:w.direccion||"",phone:w.tel||"",horario:horarioJSON(w),servicios:String(w.servicios||"").split(",").map(s=>s.trim()).filter(Boolean),barberos:db.barbers.filter(b=>!b.off).map(b=>b.name),duracion:parseInt(w.dur)||30,logo:w.logo||""};
   const r=await nubeRpc("shop_guardar",{p_slug:w.slug,p_secret:w.secret,p_config:cfgJ,p_slug_anterior:w._slugAnterior||null});
   if(!r.ok)throw new Error(r.error||"No se pudo publicar la página");
-  const rr=await nubeRpc("subir_clientes",{p_slug:w.slug,p_secret:w.secret,p_clientes:db.clients.map(c=>({code:c.code,nombre:c.name,telefono:c.phone||""}))});
-  if(!rr.ok)throw new Error(rr.error||"No se pudieron subir los clientes");
   w.activo=true;w._slugAnterior="";w.publicado=today();save();render();
   alert("Página lista.\n\n"+webUrl())
  }catch(e){save();render();alert("No se pudo actualizar: "+(e.message||e)+"\n\nRevisá la conexión a internet.")}}
@@ -179,13 +232,14 @@ async function traerTurnos(silent){
   list.forEach(t=>{
    ids.push(t.id);
    if(db.turnos.some(x=>x.webId===t.id))return;
-   let c=db.clients.find(x=>x.code===t.code);
-   if(!c){c={id:uid(),name:t.cliente_nombre||"Cliente web",phone:"",code:t.code,redeemed:0};db.clients.push(c)}
+   let c=db.clients.find(x=>mismoTel(x.phone,t.telefono));
+   if(!c){c={id:uid(),name:t.cliente_nombre||"Cliente web",phone:t.telefono||"",redeemed:0};db.clients.push(c)}
    const b=db.barbers.find(x=>x.name===t.barbero);
-   db.turnos.push({id:uid(),webId:t.id,date:t.fecha,time:(t.hora||"").slice(0,5),clientId:c.id,barberId:b?b.id:"",service:t.servicio||"Corte",origen:"web"});
+   db.turnos.push({id:uid(),webId:t.id,date:t.fecha,time:(t.hora||"").slice(0,5),clientId:c.id,barberId:b?b.id:"",service:t.servicio||"Corte",origen:"web",estadoWeb:"pendiente"});
    nuevos++});
   save();
   await nubeRpc("marcar_turnos",{p_slug:w.slug,p_secret:w.secret,p_ids:ids});
+  if(nuevos&&silent)avisarTurnos(nuevos);
   if(nuevos)render();
   if(!silent)alert(nuevos?nuevos+" turno"+(nuevos>1?"s":"")+" nuevo"+(nuevos>1?"s":"")+" en la agenda.":"Los turnos ya estaban en la agenda.")
  }catch(e){if(!silent)alert("No se pudo conectar: "+(e.message||e))}}
@@ -210,10 +264,7 @@ function newMov(type,clientId){const pg=type==="pago",pr=db.prices,d0=clientId?d
 function newClient(c){
  form(c?"Editar cliente":"Nuevo cliente",[{k:"n",l:"Nombre",v:c&&c.name},{k:"p",l:"Teléfono",t:"tel",v:c&&c.phone},{k:"a",l:"Dirección",v:c&&c.address},{k:"b",l:"Cumpleaños",t:"date",v:c&&c.bday}],v=>{
   if(!v.n){alert("Ingresá el nombre");return false}
-  let cli;
-  if(c){Object.assign(c,{name:v.n,phone:v.p,address:v.a,bday:v.b});cli=c}
-  else{cli={id:uid(),name:v.n,phone:v.p,address:v.a,bday:v.b,redeemed:0};db.clients.push(cli)}
-  if(webOn()){ensureCode(cli);syncClientesBg()}});
+  if(c)Object.assign(c,{name:v.n,phone:v.p,address:v.a,bday:v.b});else db.clients.push({id:uid(),name:v.n,phone:v.p,address:v.a,bday:v.b,redeemed:0})});
 }
 function newTurnoAt(time){newTurno(time)}
 function newTurno(time){
@@ -241,8 +292,8 @@ function agenda(){const y=cm.getFullYear(),mo=cm.getMonth(),first=(new Date(y,mo
   const R=[];
   for(let s=lo;s<hi;s+=30){const hh=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
    const slotTs=ts.filter(t=>{const m=parseInt(t.time.split(":")[0])*60+parseInt(t.time.split(":")[1]);return m>=s && m<s+30});
-   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}${t.origen==="web"?" · 🌐 online":""}</div></div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
-  return`<h1>Turnos</h1><div class="row" style="margin-bottom:10px"><button class="b s w" onclick="cm=new Date(${y},${mo-1},1);render()">‹</button><b style="text-transform:capitalize">${mn}</b><button class="b s w" onclick="cm=new Date(${y},${mo+1},1);render()">›</button></div><div class="cal">${cells}</div>
+   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}${t.origen==="web"?" · 🌐 online":""}</div>${t.origen==="web"&&t.estadoWeb==="pendiente"?`<div class="row" style="margin-top:8px" onclick="event.stopPropagation()"><button class="b s w" onclick="confirmarTurnoWeb('${t.id}')">Confirmar y avisar</button><button class="b s w" onclick="rechazarTurnoWeb('${t.id}')">Rechazar</button></div>`:""}${t.origen==="web"&&t.estadoWeb==="confirmado"?`<div class="mu grn" style="margin-top:6px">✓ Confirmado al cliente</div>`:""}</div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
+  return`<h1>Turnos</h1>${pendWeb()?`<div class="c" style="background:var(--acl)">🌐 ${pendWeb()} turno${pendWeb()>1?"s":""} web esperando confirmación</div>`:""}<div class="row" style="margin-bottom:10px"><button class="b s w" onclick="cm=new Date(${y},${mo-1},1);render()">‹</button><b style="text-transform:capitalize">${mn}</b><button class="b s w" onclick="cm=new Date(${y},${mo+1},1);render()">›</button></div><div class="cal">${cells}</div>
   <h2>${sel.split("-").reverse().join("/")}</h2><div style="border:1px solid var(--bd);border-radius:14px;background:var(--card);overflow:hidden;margin-bottom:12px">${R.join("")}</div>
   <button class="b" onclick="newTurno()">+ Reservar turno</button>`}
 
@@ -250,7 +301,6 @@ function clients(){
  if(openC){const c=cl(openC);if(!c){openC=null;return clients()}const d=debt(c.id),ms=db.movs.filter(m=>m.clientId===c.id).sort((a,b)=>b.date.localeCompare(a.date));
   return`<button class="bk" onclick="openC=null;render()">‹ Clientes</button><h1>${esc(c.name)}</h1>
   <div class="c mu">📞 ${esc(c.phone)||"-"}<br>📍 ${esc(c.address)||"-"}<br>🎂 ${c.bday?c.bday.split("-").reverse().join("/"):"-"}</div>
-  ${c.code?`<div class="c"><div class="row"><div><b>Código de reservas</b><div class="mu">Se lo das al cliente para reservar desde la web.</div></div><b style="letter-spacing:2px">${esc(c.code)}</b></div><button class="b s" style="margin-top:8px" onclick="shareCode('${c.id}')">Compartir por WhatsApp</button></div>`:""}
   <div class="grid"><div class="c"><div class="mu">Gastó</div><div class="big">${money(spent(c.id))}</div></div><div class="c"><div class="mu">${d>0?"Debe":"Saldo"}</div><div class="big ${d>0?"red":"grn"}">${money(Math.abs(d))}</div></div><div class="c"><div class="mu">Puntos</div><div class="big grn">⭐ ${pts(c)}</div></div></div>
   ${db.cfg.pointsEnabled?ptsCard(c):""}
   <h2>Cuenta corriente</h2><div class="row"><button class="b s" onclick="newMov('cobro','${c.id}')">Nuevo corte</button><button class="b s" onclick="newMov('pago','${c.id}')">Cobrar saldo pendiente</button></div>
@@ -478,9 +528,11 @@ function render(){
  licTick();if(PUB&&isLocked()){$("#nav").innerHTML="";$("#app").innerHTML=lockHtml();return}
  if(db.cfg.lockEnabled && sessionStorage.getItem("barberia_unlocked")!=="1"){$("#nav").innerHTML="";$("#app").innerHTML=`<div style="text-align:center;margin-top:10vh"><div style="font-size:56px">🔐</div><h1>Desbloquear aplicación</h1><p class="mu">Usá la misma forma de desbloqueo que tu celular (huella, rostro, PIN o patrón)</p><button class="b" onclick="requestDeviceUnlock()">Desbloquear</button><p class="mu" style="margin-top:12px;font-size:12px">Tus datos no se borrarán</p></div>`;return}
  $("#app").innerHTML=banner()+{home,ag:agenda,cli:clients,pts:points,eq:equipo,gas:gastos,dat:datos}[tab]()+`<p class="mu" id="st" style="text-align:center;margin-top:18px">${status}</p>`;
- $("#nav").innerHTML=tabs.map(t=>`<button class="${t[0]===tab?"on":""}" onclick="tab='${t[0]}';openC=null;openB=null;rep=false;eqRep=false;render();scrollTo(0,0)"><b>${t[1]}</b>${t[2]}</button>`).join("");
+ $("#nav").innerHTML=tabs.map(t=>`<button class="${t[0]===tab?"on":""}" onclick="tab='${t[0]}';openC=null;openB=null;rep=false;eqRep=false;render();scrollTo(0,0)"><b>${t[1]}</b>${t[2]}${t[0]==="ag"&&pendWeb()?` <span class="red">●</span>`:""}</button>`).join("");
 }
 licInit();render();load();if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 window.addEventListener("online",()=>{if(webOn())traerTurnos(true)});
 setTimeout(()=>{if(webOn())traerTurnos(true)},2500);
+setInterval(()=>{if(webOn()&&navigator.onLine&&document.visibilityState==="visible")traerTurnos(true)},60000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&webOn()&&navigator.onLine)traerTurnos(true)});
 </script></body></html>
