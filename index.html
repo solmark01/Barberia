@@ -47,7 +47,7 @@ const today=()=>iso(new Date());
 const money=n=>"$"+Math.round(n).toLocaleString("es-AR");
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 const cl=id=>db.clients.find(c=>c.id===id);
-const cname=id=>cl(id)?cl(id).name:"Sin cliente";
+const cname=id=>cl(id)?cl(id).name:"Consumidor final";
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const inc=m=>m.type!=="fiado";
 let tab="home",sel=today(),cm=new Date(),openC=null,openB=null,openG=null,openT=null,rep=false,rp={f:today().slice(0,8)+"01",t:today()},hd=today(),eqRep=false,hp={p:"d",d:today()};
@@ -84,7 +84,7 @@ function form(title,fields,ok,pv){
  h.onclick=e=>{if(e.target===h)h.remove()};$("#x").onclick=()=>h.remove();
  $("#ok").onclick=()=>{const v={};fields.forEach(f=>v[f.k]=h.querySelector("#f_"+f.k).value.trim());if(ok(v)!==false){h.remove();save();render()}};
 }
-const clientOpts=(blank)=>[...(blank?[["","Sin cliente"]]:[]),...db.clients.map(c=>[c.id,c.name])];
+const clientOpts=(blank)=>[...(blank?[["","Consumidor final"]]:[]),...db.clients.map(c=>[c.id,c.name])];
 
 /* ---------- Página de turnos online ---------- */
 const nubeOk=()=>!!(window.NUBE&&NUBE.url&&NUBE.key&&!/TU-PROYECTO/.test(NUBE.url));
@@ -311,6 +311,22 @@ async function traerTurnos(silent){
  }catch(e){if(!silent)alert("No se pudo conectar: "+(e.message||e))}}
 
 const calc=v=>{const a=parseFloat(v.a)||0,d=parseFloat(v.dv)||0;return Math.max(0,v.dt2==="p"?a-a*d/100:v.dt2==="m"?a-d:a)};
+let ultimoRapido=null;
+function barberoRapido(){const en=db.barbers.filter(b=>!b.off&&openShift(b.id));return en.length===1?en[0].id:(db.cfg.lastB||"")}
+function corteRapido(pid){
+ const p=db.prices.find(x=>x.id===pid);if(!p){priceForm();return}
+ const m={id:uid(),date:today(),clientId:"",barberId:barberoRapido(),concept:p.name,amount:p.price,gross:p.price,type:"cobro",pay:"efe",corte:!!p.cut};
+ db.movs.push(m);ultimoRapido=m.id;save();render();
+}
+function deshacerRapido(){if(!ultimoRapido)return;db.movs=db.movs.filter(x=>x.id!==ultimoRapido);ultimoRapido=null;save();render()}
+function cajaRapida(){
+ const ps=db.prices,ult=ultimoRapido?db.movs.find(m=>m.id===ultimoRapido):null;
+ let h=`<h2>Corte rápido</h2>`;
+ if(!ps.length)h+=`<div class="c"><div class="row"><div><b>Sin servicios</b><div class="mu">Creá el primero y aparecerá acá como botón.</div></div><button class="b s w" onclick="priceForm()">+ Crear</button></div></div>`;
+ else h+=`<div style="display:grid;grid-template-columns:${ps.length===1?"1fr":"repeat(2,1fr)"};gap:8px">${ps.map(p=>`<button class="b" onclick="corteRapido('${p.id}')" style="padding:14px 10px">✂ ${esc(p.name)}<br><span style="font-weight:400;font-size:13px">${money(p.price)}</span></button>`).join("")}</div><div class="mu" style="margin:6px 0 0">Un toque registra el corte en efectivo como Consumidor final.</div>`;
+ if(ult)h+=`<div class="c row" style="margin-top:8px"><div><b>✓ Registrado</b><div class="mu">${esc(ult.concept)} · ${money(ult.amount)}</div></div><button class="b s w" onclick="deshacerRapido()">Deshacer</button></div>`;
+ return h;
+}
 function newMov(type,clientId){const pg=type==="pago",pr=db.prices,d0=clientId?debt(clientId):0;
  form(pg?"Cobrar saldo pendiente":"Nuevo corte",[
   {k:"c",l:"Cliente",s:1,o:clientOpts(!pg),v:clientId||"",c:pg?(id,set)=>{const d=id?debt(id):0;if(d>0)set("a",d)}:null},
@@ -343,7 +359,7 @@ function newTurno(time){
 
 function home(){if(rep)return informe();
  const last=db.movs.filter(m=>m.date===hd);
- return`<h1>Caja</h1>${licChip()}${cajaTurnos()}<button class="b" onclick="newMov('cobro')">✂ Nuevo corte</button>
+ return`<h1>Caja</h1>${licChip()}${cajaTurnos()}${cajaRapida()}<button class="b" onclick="newMov('cobro')">✂ Nuevo corte</button>
  <button class="b s" style="margin-top:8px" onclick="newMov('pago')">Cobrar saldo pendiente</button>
  <button class="b s" style="margin-top:8px" onclick="rep=true;render()">📊 Informe de ventas</button>
  <h2>Movimientos del día</h2><input type="date" value="${hd}" onchange="hd=this.value||today();render()">${last.map(m=>`<div class="c row"><div>${esc(m.concept)}<div class="mu">${cname(m.clientId)} · ${m.date.split("-").reverse().join("/")}· ${payLbl(m)}${dn(m)}${m.barberId?" · ✂ "+esc(bname(m.barberId)):""}</div></div><div style="text-align:right"><b class="${m.type==="fiado"?"red":"grn"}">${money(m.amount)}</b><div style="margin-top:6px"><button class="b s w" onclick="editMov('${m.id}')">Editar</button> <button class="b s w" onclick="delMov('${m.id}')">✕</button></div></div></div>`).join("")||'<p class="mu">Sin movimientos este día.</p>'}`}
