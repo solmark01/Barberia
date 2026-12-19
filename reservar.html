@@ -176,7 +176,7 @@ async function confirmar(){
       cargando=false;render();return;
     }
     const bh=r.barbero||barbero;
-    A.innerHTML=`<div class="c" style="text-align:center"><div class="ok">✅</div><h1 style="font-size:20px">Turno pedido</h1><p>${esc(datos.nombre)}, quedó reservado el <b>${fd(fecha)}</b> a las <b>${hora}</b>.${bh?" Con <b>"+esc(bh)+"</b>.":""}</p><p class="mu">La barbería ya lo ve en su agenda y te puede escribir a tu WhatsApp.</p></div><button class="b s" onclick="otro()">Pedir otro turno</button>`;
+    A.innerHTML=`<div class="c" style="text-align:center"><div class="ok">⏳</div><h1 style="font-size:20px">Turno pendiente de confirmación</h1><p>${esc(datos.nombre)}, pediste el <b>${fd(fecha)}</b> a las <b>${hora}</b>.${bh?" Con <b>"+esc(bh)+"</b>.":""}</p><p class="mu">Te enviaremos un mensaje por WhatsApp cuando esté confirmado.</p></div><button class="b s" onclick="otro()">Pedir otro turno</button>`;
     cargando=false;
   }catch(e){
     msg="Sin conexión. Revisá internet y probá de nuevo.";
