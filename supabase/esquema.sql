@@ -422,7 +422,7 @@ begin
   end if;
 
   begin
-    update turnos_web set fecha = p_fecha, hora = p_hora
+    update turnos_web set fecha = p_fecha, hora = p_hora, estado = 'importado'
     where id = p_id and shop_id = v_id and estado in ('pendiente', 'importado', 'confirmado');
     get diagnostics v_n = row_count;
   exception when unique_violation then

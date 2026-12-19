@@ -145,10 +145,10 @@ async function elegirHoraReag(h){
  try{
   const r=await nubeRpc("reagendar_turno",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_id:t.webId,p_fecha:reagDia,p_hora:h+":00"});
   if(!r.ok)throw new Error(r.error||"No se pudo reagendar");
-  t.date=reagDia;t.time=h;save();
+  t.date=reagDia;t.time=h;t.estadoWeb="pendiente";t.reagendado=true;save();
   const c=cl(t.clientId)||{};
   reagendarId=null;render();
-  waTurno(c,"Hola "+(c.name||"")+"! Ese turno lo tenemos ocupado. Lo podemos reagendar para el "+fd(t.date)+" a las "+t.time+". ¿Te sirve?");
+  waTurno(c,"Hola "+(c.name||"")+"! Ese turno lo tenemos ocupado. Lo podemos reagendar para el "+fd(t.date)+" a las "+t.time+". ¿Te sirve? Respondé este mensaje para confirmarlo.");
  }catch(e){alert("No se pudo reagendar: "+(e.message||e))}
 }
 function panelReagendar(){
@@ -213,7 +213,7 @@ async function confirmarTurnoWeb(id){
  try{
   const r=await nubeRpc("confirmar_turno",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_id:t.webId});
   if(!r.ok)throw new Error(r.error||"No se pudo confirmar");
-  t.estadoWeb="confirmado";save();render();
+  t.estadoWeb="confirmado";t.reagendado=false;save();render();
   const c=cl(t.clientId)||{};
   waTurno(c,"Hola "+(c.name||"")+"! El turno del "+fd(t.date)+" a las "+t.time+" está confirmado. ¡Te esperamos!");
  }catch(e){alert("No se pudo confirmar: "+(e.message||e))}
@@ -358,7 +358,7 @@ function agenda(){if(reagendarId)return panelReagendar();const y=cm.getFullYear(
   const R=[];
   for(let s=lo;s<hi;s+=30){const hh=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
    const slotTs=ts.filter(t=>{const m=parseInt(t.time.split(":")[0])*60+parseInt(t.time.split(":")[1]);return m>=s && m<s+30});
-   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}${t.origen==="web"?" · 🌐 online":""}</div>${t.origen==="web"&&t.estadoWeb==="pendiente"?`<div class="row" style="margin-top:8px" onclick="event.stopPropagation()"><button class="b s w" onclick="confirmarTurnoWeb('${t.id}')">Confirmar y avisar</button><button class="b s w" onclick="rechazarTurnoWeb('${t.id}')">Rechazar</button></div>`:""}${t.origen==="web"&&t.estadoWeb==="confirmado"?`<div class="mu grn" style="margin-top:6px">✓ Confirmado al cliente</div>`:""}</div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
+   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}${t.origen==="web"?" · 🌐 online":""}</div>${t.reagendado&&t.estadoWeb==="pendiente"?`<div class="mu" style="margin-top:6px">🔄 Reagendado · esperando respuesta del cliente</div>`:""}${t.origen==="web"&&t.estadoWeb==="pendiente"?`<div class="row" style="margin-top:8px" onclick="event.stopPropagation()"><button class="b s w" onclick="confirmarTurnoWeb('${t.id}')">Confirmar y avisar</button><button class="b s w" onclick="rechazarTurnoWeb('${t.id}')">Rechazar</button></div>`:""}${t.origen==="web"&&t.estadoWeb==="confirmado"?`<div class="mu grn" style="margin-top:6px">✓ Confirmado al cliente</div>`:""}</div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
   return`<h1>Turnos</h1>${pendWeb()?`<div class="c" style="background:var(--acl)">🌐 ${pendWeb()} turno${pendWeb()>1?"s":""} web esperando confirmación</div>`:""}<div class="row" style="margin-bottom:10px"><button class="b s w" onclick="cm=new Date(${y},${mo-1},1);render()">‹</button><b style="text-transform:capitalize">${mn}</b><button class="b s w" onclick="cm=new Date(${y},${mo+1},1);render()">›</button></div><div class="cal">${cells}</div>
   <h2>${sel.split("-").reverse().join("/")}</h2><div style="border:1px solid var(--bd);border-radius:14px;background:var(--card);overflow:hidden;margin-bottom:12px">${R.join("")}</div>
   <button class="b" onclick="newTurno()">+ Reservar turno</button>`}
