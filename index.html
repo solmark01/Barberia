@@ -2,7 +2,7 @@
 <html lang="es"><head><meta charset="utf-8"><title>Barbería</title>
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#2f6f62"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'">
 <style>
 :root{--bg:#f7f6f3;--card:#fff;--tx:#222;--mu:#8a8a85;--ac:#2f6f62;--acl:#e3efec;--bd:#e8e6e1;--rd:#c0453a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#222221;--tx:#eee;--mu:#999;--ac:#6fbfae;--acl:#27403a;--bd:#333;--rd:#e5786d}}
@@ -31,6 +31,7 @@ nav div{display:flex;width:100%;max-width:480px}nav button{flex:1;background:non
 <div id="app"></div>
 <nav><div id="nav"></div></nav>
 <script src="clave.js"></script>
+<script src="nube.js"></script>
 <script>
 let db={clients:[],movs:[],turnos:[],barbers:[],shifts:[],prices:[],gastos:[],gmov:[],cfg:{goal:5,benefit:"Corte gratis",price:0,lockEnabled:false,pointsEnabled:false}};
 let DB=null,ready=false,status="",last={};
@@ -85,6 +86,110 @@ function form(title,fields,ok,pv){
 }
 const clientOpts=(blank)=>[...(blank?[["","Sin cliente"]]:[]),...db.clients.map(c=>[c.id,c.name])];
 
+/* ---------- Página de turnos online ---------- */
+const CODE_A="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const nubeOk=()=>!!(window.NUBE&&NUBE.url&&NUBE.key&&!/TU-PROYECTO/.test(NUBE.url));
+const webOn=()=>nubeOk()&&!!(db.cfg.web&&db.cfg.web.slug&&db.cfg.web.secret);
+const nuevoSecreto=()=>[...crypto.getRandomValues(new Uint8Array(24))].map(x=>x.toString(16).padStart(2,"0")).join("");
+function ensureCode(c){if(!c.code){let k;do{k=[...crypto.getRandomValues(new Uint8Array(6))].map(x=>CODE_A[x%32]).join("")}while(db.clients.some(x=>x!==c&&x.code===k));c.code=k}return c.code}
+async function nubeRpc(fn,body){
+ if(!nubeOk())throw new Error("Reservas online no configuradas");
+ const r=await fetch(NUBE.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{"Content-Type":"application/json",apikey:NUBE.key,Authorization:"Bearer "+NUBE.key},body:JSON.stringify(body||{})});
+ if(!r.ok)throw new Error("Error de conexión ("+r.status+")");
+ return r.json()}
+function horarioJSON(w){const h={};for(let d=0;d<7;d++)h[d]=(d===0&&w.domingo!==false)?[]:[[w.abre||"09:00",w.cierra||"19:00"]];return h}
+function webUrl(){try{const u=new URL("reservar.html",location.href);u.searchParams.set("b",db.cfg.web.slug);return u.href}catch(e){return "reservar.html?b="+db.cfg.web.slug}}
+function copiarLink(){const t=webUrl();(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).then(()=>alert("Link copiado:\n"+t)).catch(()=>prompt("Copiá el link:",t))}
+function compartirLink(){const w=db.cfg.web;window.open("https://wa.me/?text="+encodeURIComponent("Reservá tu turno en "+(w.nombre||"la barbería")+": "+webUrl()),"_blank")}
+function shareCode(id){const c=cl(id);if(!c)return;ensureCode(c);save();
+ const txt="Hola "+(c.name||"")+"! Tu código para reservar turno online es "+c.code+". Reservá acá: "+webUrl();
+ let tel=String(c.phone||"").replace(/\D/g,"");if(tel.length===10)tel="549"+tel;
+ window.open("https://wa.me/"+(tel||"")+"?text="+encodeURIComponent(txt),"_blank")}
+function syncClientesBg(){
+ if(!webOn()||!navigator.onLine)return;
+ db.clients.forEach(ensureCode);
+ nubeRpc("subir_clientes",{p_slug:db.cfg.web.slug,p_secret:db.cfg.web.secret,p_clientes:db.clients.map(c=>({code:c.code,nombre:c.name,telefono:c.phone||""}))}).catch(()=>{})}
+function webCard(){
+ if(!nubeOk())return `<div class="c mu">Reservas online: falta completar nube.js en esta instalación.</div>`;
+ const w=db.cfg.web;
+ if(!w||!w.slug)return `<div class="c"><p class="mu" style="margin-top:0">Tus clientes reservan solos desde una página web y el turno llega a esta agenda con su código de cliente.</p><button class="b" onclick="paginaForm()">Crear mi página de turnos</button><button class="b s" style="margin-top:8px" onclick="conectarForm()">Conectar una página existente</button></div>`;
+ return `<div class="c"><div class="row"><div><b>${esc(w.nombre||"Mi barbería")}</b><div class="mu">${w.activo?"Publicada":"Sin publicar"}</div></div><span class="${w.activo?"grn":"mu"}" style="font-size:20px">●</span></div>
+ <div class="c" style="background:var(--acl);border-color:var(--acl);margin:10px 0;word-break:break-all"><b style="font-size:13px">${esc(webUrl())}</b></div>
+ <button class="b" onclick="copiarLink()">Copiar link</button>
+ <button class="b s" style="margin-top:8px" onclick="compartirLink()">Compartir por WhatsApp</button>
+ <div class="row" style="margin-top:8px"><button class="b s" onclick="paginaForm()">Editar</button><button class="b s" onclick="actualizarPagina()">Actualizar</button></div>
+ <button class="b s" style="margin-top:8px" onclick="traerTurnos()">🌐 Traer turnos web</button>
+ <p class="mu" style="margin:8px 0 0">Última actualización: ${w.publicado?fd(w.publicado):"-"}</p></div>`}
+function paginaForm(){
+ const w=db.cfg.web||{};
+ form(w.slug?"Editar página de turnos":"Crear página de turnos",[
+  {k:"slug",l:"Dirección de la página (minúsculas, números y guiones)",v:w.slug||""},
+  {k:"nombre",l:"Nombre del local",v:w.nombre||""},
+  {k:"dir",l:"Dirección del local",v:w.direccion||""},
+  {k:"tel",l:"Teléfono / WhatsApp",t:"tel",v:w.tel||""},
+  {k:"abre",l:"Abre a las",t:"time",v:w.abre||"09:00"},
+  {k:"cierra",l:"Cierra a las",t:"time",v:w.cierra||"19:00"},
+  {k:"dom",l:"Los domingos",o:[["1","Cerrado"],["0","Abierto"]],v:w.domingo===false?"0":"1"},
+  {k:"dur",l:"Duración de cada turno",o:[["15","15 minutos"],["30","30 minutos"],["45","45 minutos"],["60","60 minutos"]],v:String(w.dur||30)},
+  {k:"serv",l:"Servicios (separados por coma)",v:w.servicios||(db.prices.length?db.prices.map(p=>p.name).join(", "):"Corte")}
+ ],v=>{
+  const slug=(v.slug||"").toLowerCase().trim().replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-").replace(/^-+|-+$/g,"");
+  if(!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug)){alert("Usá una dirección de 3 a 40 letras, números o guiones. Ej: barberia-pepe");return false}
+  if(!v.nombre){alert("Poné el nombre del local");return false}
+  if(tm(v.cierra)<=tm(v.abre)){alert("La hora de cierre debe ser mayor que la de apertura");return false}
+  const old=w.slug||"";
+  db.cfg.web=Object.assign({},w,{slug,nombre:v.nombre.trim(),direccion:v.dir,tel:v.tel,abre:v.abre,cierra:v.cierra,domingo:v.dom==="1",dur:v.dur,servicios:v.serv,_slugAnterior:old&&old!==slug?old:""});
+  if(!db.cfg.web.secret)db.cfg.web.secret=nuevoSecreto();
+  save();
+  actualizarPagina()})}
+function conectarForm(){
+ form("Conectar página existente",[{k:"slug",l:"Dirección de la página (ej: barberia-pepe)"},{k:"sec",l:"Clave de la página (está en tu copia de seguridad)"}],v=>{
+  const s=(v.slug||"").toLowerCase().trim(),sec=(v.sec||"").trim();
+  if(!s||!sec){alert("Completá los dos datos");return false}
+  nubeRpc("shop_config",{p_slug:s,p_secret:sec}).then(r=>{
+   if(!r.ok){alert("No encontramos esa página con esa clave.");return}
+   const hh=r.horario||{},lun=(hh["1"]&&hh["1"][0])||["09:00","19:00"];
+   db.cfg.web={slug:r.slug,secret:sec,nombre:r.name||"",direccion:r.address||"",tel:r.phone||"",abre:lun[0],cierra:lun[1],domingo:!((hh["0"]||[]).length),dur:r.duracion||30,servicios:(r.servicios||[]).join(", "),activo:true,publicado:today()};
+   save();render();alert("Página conectada.")
+  }).catch(e=>alert("No se pudo conectar: "+(e.message||e)))})}
+async function actualizarPagina(){
+ const w=db.cfg.web;
+ if(!w||!w.slug||!w.secret){alert("Primero creá la página.");return}
+ if(!navigator.onLine){alert("Sin conexión a internet. Guardamos los cambios y los subís cuando tengas señal.");return}
+ try{
+  db.clients.forEach(ensureCode);
+  const cfgJ={name:w.nombre,address:w.direccion||"",phone:w.tel||"",horario:horarioJSON(w),servicios:String(w.servicios||"").split(",").map(s=>s.trim()).filter(Boolean),barberos:db.barbers.filter(b=>!b.off).map(b=>b.name),duracion:parseInt(w.dur)||30};
+  const r=await nubeRpc("shop_guardar",{p_slug:w.slug,p_secret:w.secret,p_config:cfgJ,p_slug_anterior:w._slugAnterior||null});
+  if(!r.ok)throw new Error(r.error||"No se pudo publicar la página");
+  const rr=await nubeRpc("subir_clientes",{p_slug:w.slug,p_secret:w.secret,p_clientes:db.clients.map(c=>({code:c.code,nombre:c.name,telefono:c.phone||""}))});
+  if(!rr.ok)throw new Error(rr.error||"No se pudieron subir los clientes");
+  w.activo=true;w._slugAnterior="";w.publicado=today();save();render();
+  alert("Página lista.\n\n"+webUrl())
+ }catch(e){save();render();alert("No se pudo actualizar: "+(e.message||e)+"\n\nRevisá la conexión a internet.")}}
+async function traerTurnos(silent){
+ if(!webOn()){if(!silent)alert("Primero creá tu página de turnos.");return}
+ if(!navigator.onLine){if(!silent)alert("Sin conexión a internet.");return}
+ const w=db.cfg.web;
+ try{
+  const r=await nubeRpc("turnos_pendientes",{p_slug:w.slug,p_secret:w.secret});
+  if(!r.ok)throw new Error(r.error||"No se pudo consultar");
+  const list=r.turnos||[];
+  if(!list.length){if(!silent)alert("No hay turnos nuevos.");return}
+  let nuevos=0;const ids=[];
+  list.forEach(t=>{
+   ids.push(t.id);
+   if(db.turnos.some(x=>x.webId===t.id))return;
+   let c=db.clients.find(x=>x.code===t.code);
+   if(!c){c={id:uid(),name:t.cliente_nombre||"Cliente web",phone:"",code:t.code,redeemed:0};db.clients.push(c)}
+   const b=db.barbers.find(x=>x.name===t.barbero);
+   db.turnos.push({id:uid(),webId:t.id,date:t.fecha,time:(t.hora||"").slice(0,5),clientId:c.id,barberId:b?b.id:"",service:t.servicio||"Corte",origen:"web"});
+   nuevos++});
+  save();
+  await nubeRpc("marcar_turnos",{p_slug:w.slug,p_secret:w.secret,p_ids:ids});
+  if(nuevos)render();
+  if(!silent)alert(nuevos?nuevos+" turno"+(nuevos>1?"s":"")+" nuevo"+(nuevos>1?"s":"")+" en la agenda.":"Los turnos ya estaban en la agenda.")
+ }catch(e){if(!silent)alert("No se pudo conectar: "+(e.message||e))}}
+
 const calc=v=>{const a=parseFloat(v.a)||0,d=parseFloat(v.dv)||0;return Math.max(0,v.dt2==="p"?a-a*d/100:v.dt2==="m"?a-d:a)};
 function newMov(type,clientId){const pg=type==="pago",pr=db.prices,d0=clientId?debt(clientId):0;
  form(pg?"Cobrar saldo pendiente":"Nuevo corte",[
@@ -105,7 +210,10 @@ function newMov(type,clientId){const pg=type==="pago",pr=db.prices,d0=clientId?d
 function newClient(c){
  form(c?"Editar cliente":"Nuevo cliente",[{k:"n",l:"Nombre",v:c&&c.name},{k:"p",l:"Teléfono",t:"tel",v:c&&c.phone},{k:"a",l:"Dirección",v:c&&c.address},{k:"b",l:"Cumpleaños",t:"date",v:c&&c.bday}],v=>{
   if(!v.n){alert("Ingresá el nombre");return false}
-  if(c)Object.assign(c,{name:v.n,phone:v.p,address:v.a,bday:v.b});else db.clients.push({id:uid(),name:v.n,phone:v.p,address:v.a,bday:v.b,redeemed:0})});
+  let cli;
+  if(c){Object.assign(c,{name:v.n,phone:v.p,address:v.a,bday:v.b});cli=c}
+  else{cli={id:uid(),name:v.n,phone:v.p,address:v.a,bday:v.b,redeemed:0};db.clients.push(cli)}
+  if(webOn()){ensureCode(cli);syncClientesBg()}});
 }
 function newTurnoAt(time){newTurno(time)}
 function newTurno(time){
@@ -133,7 +241,7 @@ function agenda(){const y=cm.getFullYear(),mo=cm.getMonth(),first=(new Date(y,mo
   const R=[];
   for(let s=lo;s<hi;s+=30){const hh=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
    const slotTs=ts.filter(t=>{const m=parseInt(t.time.split(":")[0])*60+parseInt(t.time.split(":")[1]);return m>=s && m<s+30});
-   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}</div></div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
+   R.push(`<div style="display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--bd)"><div style="font-size:13px;font-weight:700;color:var(--mu)">${hh}</div><div>${slotTs.map(t=>`<div class="c" style="margin-bottom:6px" onclick="openT='${t.id}';render()"><div class="row"><b>${t.time} · ${esc(cname(t.clientId))}</b></div><div class="mu">${esc(t.service)}${t.barberId?" · ✂ "+esc(bname(t.barberId)):""}${t.origen==="web"?" · 🌐 online":""}</div></div>`).join("")}${!slotTs.length?`<span style="color:var(--mu);font-size:13px">Libre</span>`:""}</div>${!slotTs.length?`<button class="b s w" style="padding:4px 8px" onclick="newTurnoAt('${hh}')">+</button>`:""}</div>`)}
   return`<h1>Turnos</h1><div class="row" style="margin-bottom:10px"><button class="b s w" onclick="cm=new Date(${y},${mo-1},1);render()">‹</button><b style="text-transform:capitalize">${mn}</b><button class="b s w" onclick="cm=new Date(${y},${mo+1},1);render()">›</button></div><div class="cal">${cells}</div>
   <h2>${sel.split("-").reverse().join("/")}</h2><div style="border:1px solid var(--bd);border-radius:14px;background:var(--card);overflow:hidden;margin-bottom:12px">${R.join("")}</div>
   <button class="b" onclick="newTurno()">+ Reservar turno</button>`}
@@ -142,6 +250,7 @@ function clients(){
  if(openC){const c=cl(openC);if(!c){openC=null;return clients()}const d=debt(c.id),ms=db.movs.filter(m=>m.clientId===c.id).sort((a,b)=>b.date.localeCompare(a.date));
   return`<button class="bk" onclick="openC=null;render()">‹ Clientes</button><h1>${esc(c.name)}</h1>
   <div class="c mu">📞 ${esc(c.phone)||"-"}<br>📍 ${esc(c.address)||"-"}<br>🎂 ${c.bday?c.bday.split("-").reverse().join("/"):"-"}</div>
+  ${c.code?`<div class="c"><div class="row"><div><b>Código de reservas</b><div class="mu">Se lo das al cliente para reservar desde la web.</div></div><b style="letter-spacing:2px">${esc(c.code)}</b></div><button class="b s" style="margin-top:8px" onclick="shareCode('${c.id}')">Compartir por WhatsApp</button></div>`:""}
   <div class="grid"><div class="c"><div class="mu">Gastó</div><div class="big">${money(spent(c.id))}</div></div><div class="c"><div class="mu">${d>0?"Debe":"Saldo"}</div><div class="big ${d>0?"red":"grn"}">${money(Math.abs(d))}</div></div><div class="c"><div class="mu">Puntos</div><div class="big grn">⭐ ${pts(c)}</div></div></div>
   ${db.cfg.pointsEnabled?ptsCard(c):""}
   <h2>Cuenta corriente</h2><div class="row"><button class="b s" onclick="newMov('cobro','${c.id}')">Nuevo corte</button><button class="b s" onclick="newMov('pago','${c.id}')">Cobrar saldo pendiente</button></div>
@@ -160,7 +269,7 @@ const stamp=()=>today();
 function datos(){const n=db.movs.length;
  return`<h1>Datos</h1><div class="c mu">${db.clients.length} clientes · ${n} movimientos · ${db.turnos.length} turnos</div>
  <h2>Lista de precios</h2><div class="c"><button class="b" onclick="priceForm()">+ Agregar precio</button>${db.prices.map(p=>`<div class="row" style="margin-top:10px"><div><b>${esc(p.name)}</b><div class="mu">${money(p.price)}${p.cut?"":" · no suma punto"}</div></div><div><button class="b s w" onclick="priceForm('${p.id}')">Editar</button> <button class="b s w" onclick="delPrice('${p.id}')">✕</button></div></div>`).join("")||'<p class="mu" style="margin-bottom:0">Todavía no cargaste precios. Agregá tus cortes y productos para elegirlos al cobrar.</p>'}</div>
- <h2>Suscripción</h2><div class="c"><div class="row"><span class="mu">Código de cliente</span><b>${lic.id}</b></div><div class="row" style="margin-top:6px"><span class="mu">${PUB?(left()>=0?"Activa hasta":"Venció el"):"Sin control de suscripción"}</span><b>${PUB?fd(validUntil()):""}</b></div>${PUB?`<div class="row" style="margin-top:6px"><span class="mu">Días restantes</span><b class="${left()<=5?"red":"grn"}">${Math.max(0,left())}</b></div>`:""}${PUB?`<button class="b s" style="margin-top:10px" onclick="renewForm()">Ingresar clave de renovación</button>`:""}</div>
+ <h2>Página de turnos</h2>${webCard()}<h2>Suscripción</h2><div class="c"><div class="row"><span class="mu">Código de cliente</span><b>${lic.id}</b></div><div class="row" style="margin-top:6px"><span class="mu">${PUB?(left()>=0?"Activa hasta":"Venció el"):"Sin control de suscripción"}</span><b>${PUB?fd(validUntil()):""}</b></div>${PUB?`<div class="row" style="margin-top:6px"><span class="mu">Días restantes</span><b class="${left()<=5?"red":"grn"}">${Math.max(0,left())}</b></div>`:""}${PUB?`<button class="b s" style="margin-top:10px" onclick="renewForm()">Ingresar clave de renovación</button>`:""}</div>
  <h2>Bloqueo de la app</h2><div class="c row"><div><b>Bloqueo por huella/PIN del celular</b><div class="mu">Pide desbloqueo al abrir la app. Predeterminado: desactivado.</div></div><button class="b s w" onclick="db.cfg.lockEnabled=!db.cfg.lockEnabled;if(!db.cfg.lockEnabled)sessionStorage.setItem('barberia_unlocked','1');save();render()">${db.cfg.lockEnabled?"Desactivar":"Activar"}</button></div>
 <h2>Sistema de puntos</h2><div class="c row"><div><b>Activar sistema de puntos por cortes</b><div class="mu">Suma puntos por cada corte y permite canjear beneficios. Predeterminado: desactivado.</div></div><button class="b s w" onclick="db.cfg.pointsEnabled=!db.cfg.pointsEnabled;save();render()">${db.cfg.pointsEnabled?"Desactivar":"Activar"}</button></div>
 <h2>Copia de seguridad</h2><div class="c"><p class="mu" style="margin-top:0">Los datos viven en este teléfono. La copia incluye todo: clientes, ventas, turnos, barberos, precios y configuración. Guardala en Drive o mandatela por WhatsApp.<br><b>${db.cfg.lastBackup?"Última copia: "+fd(db.cfg.lastBackup):"Todavía no hiciste ninguna copia."}</b></p><button class="b" onclick="backup()">Descargar copia completa</button></div>
@@ -372,4 +481,6 @@ function render(){
  $("#nav").innerHTML=tabs.map(t=>`<button class="${t[0]===tab?"on":""}" onclick="tab='${t[0]}';openC=null;openB=null;rep=false;eqRep=false;render();scrollTo(0,0)"><b>${t[1]}</b>${t[2]}</button>`).join("");
 }
 licInit();render();load();if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+window.addEventListener("online",()=>{if(webOn())traerTurnos(true)});
+setTimeout(()=>{if(webOn())traerTurnos(true)},2500);
 </script></body></html>
